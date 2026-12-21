@@ -163,6 +163,7 @@ export function chooseUpgrade(state: GameState, id: UpgradeId): void {
   if (id === UpgradeId.Patch) {
     state.castleHp = Math.min(CASTLE_MAX_HP, state.castleHp + 4);
   }
+  if (id === UpgradeId.FreshContext) state.context = CONTEXT_MAX;
   state.stats = applyUpgrade(state.stats, id);
   startNextWave(state);
 }
@@ -262,7 +263,8 @@ function updateBugs(state: GameState, dt: number): void {
       const sideways = Math.sin(bug.age * 6) * 1.4;
       dir = normalize(vec(toCastle.x - toCastle.z * sideways, toCastle.z + toCastle.x * sideways));
     }
-    bug.pos = vec(bug.pos.x + dir.x * spec.speed * dt, bug.pos.z + dir.z * spec.speed * dt);
+    const speed = spec.speed * waveSpeedMultiplier(state.wave);
+    bug.pos = vec(bug.pos.x + dir.x * speed * dt, bug.pos.z + dir.z * speed * dt);
 
     if (!bug.isPhased) {
       const separation = CLAWD_RADIUS + spec.radius;
@@ -290,6 +292,11 @@ function updateBugs(state: GameState, dt: number): void {
     state.phase = Phase.GameOver;
     state.events.push({ type: "game-over", score: state.score });
   }
+}
+
+/** Bugs get a little faster every wave so late runs stay tense even with upgrades. */
+export function waveSpeedMultiplier(wave: number): number {
+  return 1 + Math.max(0, wave - 1) * 0.03;
 }
 
 export function isHeisenbugPhased(bug: Bug, observer: Vec2): boolean {

@@ -18,7 +18,7 @@ import {
   type InputFrame,
 } from "../src/sim/game";
 import { createRng } from "../src/sim/rng";
-import { BASE_STATS, offerUpgrades, UpgradeId } from "../src/sim/upgrades";
+import { applyUpgrade, BASE_STATS, offerUpgrades, UpgradeId } from "../src/sim/upgrades";
 import { vec } from "../src/sim/vec";
 import { planWave } from "../src/sim/waves";
 
@@ -262,6 +262,15 @@ describe("waves and upgrades", () => {
       const offered = offerUpgrades(BASE_STATS, CASTLE_MAX_HP, CASTLE_MAX_HP, createRng(seed));
       expect(offered.map((u) => u.id)).not.toContain(UpgradeId.Patch);
     }
+  });
+
+  it("still offers an upgrade once every stat is maxed out", () => {
+    let stats = BASE_STATS;
+    for (let i = 0; i < 40; i++) {
+      for (const id of Object.values(UpgradeId)) stats = applyUpgrade(stats, id);
+    }
+    const offered = offerUpgrades(stats, CASTLE_MAX_HP, CASTLE_MAX_HP, createRng(1));
+    expect(offered.map((u) => u.id)).toEqual([UpgradeId.FreshContext]);
   });
 
   it("hotfix repairs the castle without exceeding max HP", () => {

@@ -28,6 +28,7 @@ export enum UpgradeId {
   TokenMagnet = "token-magnet",
   TidalDash = "tidal-dash",
   Patch = "patch",
+  FreshContext = "fresh-context",
 }
 
 export interface Upgrade {
@@ -46,6 +47,7 @@ export const UPGRADES: readonly Upgrade[] = [
   { id: UpgradeId.TokenMagnet, title: "Token Magnet", description: "Pull tokens from further away.", isAvailable: (s) => s.magnetRadius < 6 },
   { id: UpgradeId.TidalDash, title: "Tidal Dash", description: "Dashing through bugs squashes them.", isAvailable: (s) => !s.dashDamages },
   { id: UpgradeId.Patch, title: "Hotfix", description: "Repair the sandcastle +4 HP.", isAvailable: (_s, hp, max) => hp < max },
+  { id: UpgradeId.FreshContext, title: "Fresh Context", description: "Start the wave with a full context window.", isAvailable: () => true },
 ];
 
 export function applyUpgrade(stats: ClawdStats, id: UpgradeId): ClawdStats {
@@ -63,6 +65,7 @@ export function applyUpgrade(stats: ClawdStats, id: UpgradeId): ClawdStats {
     case UpgradeId.TidalDash:
       return { ...stats, dashDamages: true };
     case UpgradeId.Patch:
+    case UpgradeId.FreshContext:
       return stats;
   }
 }
