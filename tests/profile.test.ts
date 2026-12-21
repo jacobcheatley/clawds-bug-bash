@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { AchievementId, newlyEarned, type RunFacts } from "../src/meta/achievements";
 import { HatId } from "../src/meta/hats";
-import { buyPerk, dailySeed, localDateKey, newProfile, ownsHat, parseProfile, wearHat } from "../src/meta/profile";
+import { buyPerk, dailySeed, isModelUnlocked, localDateKey, newProfile, ownsHat, parseProfile, wearHat } from "../src/meta/profile";
+import { ModelId, MODELS } from "../src/sim/models";
 import { PerkId, PERKS } from "../src/sim/perks";
 import { emptyBeach } from "./helpers";
 
@@ -56,6 +57,29 @@ describe("profile", () => {
     expect(ownsHat(profile, HatId.Crown)).toBe(true);
   });
 
+  it("a version 2 save keeps its progress and gains defaults for what is new", () => {
+    const { model, autoSnap, ...oldSettings } = newProfile(JUNE).settings;
+    const loaded = parseProfile(JSON.stringify({ ...newProfile(JUNE), shells: 70, perks: { [PerkId.LegDay]: 2 }, settings: oldSettings }), JUNE);
+    expect(loaded.settings).toMatchObject({ model, autoSnap });
+    expect(loaded).toMatchObject({ shells: 70, perks: { [PerkId.LegDay]: 2, [PerkId.SeedFunding]: 0 } });
+  });
+
+  it("models unlock in order of strength by getting further", () => {
+    const profile = newProfile(JUNE);
+    const ladder = [ModelId.Haiku, ModelId.Sonnet, ModelId.Opus, ModelId.Fable, ModelId.Mythos];
+    const unlockedAt = (bestWave: number) => Object.values(ModelId).filter((id) => isModelUnlocked({ bestWave }, id));
+    expect(profile.settings.model).toBe(ModelId.Haiku);
+    expect(ladder.map((id) => unlockedAt(MODELS[id].unlockWave))).toEqual(ladder.map((_, i) => ladder.slice(0, i + 1)));
+  });
+
+  it("a save that picked a model it has not unlocked falls back to the first one", () => {
+    const saved = newProfile(JUNE);
+    saved.settings.model = ModelId.Opus;
+    expect(parseProfile(JSON.stringify(saved), JUNE).settings.model).toBe(ModelId.Haiku);
+    saved.bestWave = MODELS[ModelId.Opus].unlockWave;
+    expect(parseProfile(JSON.stringify(saved), JUNE).settings.model).toBe(ModelId.Opus);
+  });
+
   it("the daily seed changes with the local date", () => {
     expect(localDateKey(JUNE)).toBe("2026-06-09");
     expect(dailySeed("2026-06-09")).not.toBe(dailySeed("2026-06-10"));
@@ -66,7 +90,7 @@ describe("achievements", () => {
   it("are earned once", () => {
     const facts: RunFacts = {
       state: emptyBeach(), killedKinds: new Set(), wavesCleared: 1, hasFlawlessBossWave: false,
-      hasEvolved: false, hasUsedDuck: false, isHard: false, lifetimeBugsSquashed: 0,
+      hasEvolved: false, hasUsedDuck: false, hasReleasedHatchling: false, isHard: false, lifetimeBugsSquashed: 0,
     };
     expect(newlyEarned(facts, [])).toEqual([AchievementId.HelloWorld]);
     expect(newlyEarned(facts, [AchievementId.HelloWorld])).toEqual([]);

@@ -1,6 +1,7 @@
 import { BugKind } from "../sim/bugs";
 import { Difficulty } from "../sim/difficulty";
 import { shellReward } from "../sim/game";
+import { QuestKind } from "../sim/quests";
 import type { GameEvent, GameState } from "../sim/state";
 import { PowerUpKind } from "../sim/state";
 import { upgradeById } from "../sim/upgrades";
@@ -21,6 +22,7 @@ export class RunTracker {
   private hasFlawlessBossWave = false;
   private hasEvolved = false;
   private hasUsedDuck = false;
+  private hasReleasedHatchling = false;
   private isFinished = false;
 
   constructor(private readonly profile: Profile, private readonly dailyDate: string | null) {}
@@ -38,6 +40,10 @@ export class RunTracker {
         if (upgradeById(event.id).evolvesFrom) this.hasEvolved = true;
       } else if (event.type === "power-up-collected") {
         if (event.kind === PowerUpKind.RubberDuck) this.hasUsedDuck = true;
+      } else if (event.type === "chest-opened") {
+        if (event.ids.some((id) => upgradeById(id).evolvesFrom)) this.hasEvolved = true;
+      } else if (event.type === "quest-completed") {
+        if (event.kind === QuestKind.Hatchling) this.hasReleasedHatchling = true;
       }
     }
     const earned = newlyEarned(
@@ -48,6 +54,7 @@ export class RunTracker {
         hasFlawlessBossWave: this.hasFlawlessBossWave,
         hasEvolved: this.hasEvolved,
         hasUsedDuck: this.hasUsedDuck,
+        hasReleasedHatchling: this.hasReleasedHatchling,
         isHard: state.config.difficulty === Difficulty.Hard,
         lifetimeBugsSquashed: lifetimeBugs(this.profile),
       },

@@ -62,6 +62,24 @@ export function buildHat(id: HatId): THREE.Group {
       add(new THREE.OctahedronGeometry(0.09), matte(0xe0416b), 0, 0.14, 0.4);
       break;
     }
+    case HatId.Antlers: {
+      add(new THREE.TorusGeometry(0.5, 0.05, 5, 14, Math.PI), matte(0xd23b3b), 0, -0.3, 0);
+      for (const side of [-1, 1]) {
+        add(new THREE.CylinderGeometry(0.04, 0.06, 0.7, 5), matte(0x7a5233), side * 0.38, 0.42, 0).rotation.z = -side * 0.35;
+        for (const [height, tilt] of [[0.4, 1.0], [0.62, 0.9]]) add(new THREE.CylinderGeometry(0.03, 0.045, 0.34, 5), matte(0x7a5233), side * (0.42 + height * 0.35), height, 0).rotation.z = -side * tilt;
+      }
+      add(new THREE.SphereGeometry(0.13, 8, 6), new THREE.MeshStandardMaterial({ color: 0xff3b30, emissive: 0xff3b30, emissiveIntensity: 0.6 }), 0, -0.42, 0.58);
+      break;
+    }
+    case HatId.HardHat: {
+      add(new THREE.SphereGeometry(0.5, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), matte(0xf5c518), 0, 0.04, 0).scale.y = 0.85;
+      add(new THREE.CylinderGeometry(0.62, 0.62, 0.05, 14), matte(0xf5c518), 0, 0.04, 0.06);
+      add(new THREE.BoxGeometry(0.12, 0.08, 0.9), matte(0xffe27a), 0, 0.45, 0);
+      break;
+    }
+    case HatId.Turtle:
+      hat.add(buildTurtle());
+      break;
   }
   return hat;
 }
@@ -81,4 +99,23 @@ export function buildDuck(): THREE.Group {
   add(new THREE.ConeGeometry(0.14, 0.3, 4).rotateX(-0.9), 0xffd21f, 0, 0.5, -0.5);
   for (const side of [-1, 1]) add(new THREE.SphereGeometry(0.045, 6, 5), 0x1a1410, side * 0.13, 0.88, 0.44);
   return duck;
+}
+
+export function buildTurtle(): THREE.Group {
+  const turtle = new THREE.Group();
+  const add = (geometry: THREE.BufferGeometry, color: number, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(geometry, matte(color));
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    turtle.add(mesh);
+    return mesh;
+  };
+  add(new THREE.SphereGeometry(0.4, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2), 0x4f8f4a, 0, 0.12, 0).scale.set(1, 0.8, 1.15);
+  add(new THREE.CylinderGeometry(0.42, 0.38, 0.08, 10), 0xd9c27a, 0, 0.12, 0).scale.z = 1.15;
+  add(new THREE.SphereGeometry(0.17, 8, 6), 0x8fcf6f, 0, 0.24, 0.56);
+  for (const side of [-1, 1]) {
+    add(new THREE.SphereGeometry(0.035, 6, 5), 0x1a1410, side * 0.09, 0.3, 0.7);
+    for (const z of [0.3, -0.3]) add(new THREE.BoxGeometry(0.34, 0.05, 0.17), 0x8fcf6f, side * 0.45, 0.08, z).rotation.y = -side * z * 1.5;
+  }
+  return turtle;
 }

@@ -6,10 +6,13 @@ export enum BugKind {
   LeakDroplet = "leak-droplet",
   ForkBomb = "fork-bomb",
   ZeroDay = "zero-day",
+  Regression = "regression",
+  Deadlock = "deadlock",
   Feature = "feature",
   Heisenbug = "heisenbug",
   Monolith = "monolith",
   InfiniteLoop = "infinite-loop",
+  SpaghettiCode = "spaghetti-code",
 }
 
 export interface BugSpec {
@@ -52,6 +55,14 @@ export const BUG_SPECS: Record<BugKind, BugSpec> = {
     displayName: "Zero-Day", description: "Tunnels under the sand, untouchable, until it is nearly at the castle.",
     maxHp: 2, speed: 1.5, radius: 0.4, castleDamage: 3, points: 40, isBoss: false,
   },
+  [BugKind.Regression]: {
+    displayName: "Regression", description: "Brings back damage you already fixed. Squash it before its friends.",
+    maxHp: 3, speed: 0.95, radius: 0.45, castleDamage: 1, points: 45, isBoss: false,
+  },
+  [BugKind.Deadlock]: {
+    displayName: "Deadlock", description: "Towers near it stop working. This one needs a claw.",
+    maxHp: 4, speed: 0.9, radius: 0.5, castleDamage: 2, points: 50, isBoss: false,
+  },
   [BugKind.Feature]: {
     displayName: "The Feature", description: "It is not a bug! Harmless, golden, runs away. Catch it for treasure.",
     maxHp: 3, speed: 3.6, radius: 0.45, castleDamage: 0, points: 150, isBoss: false,
@@ -67,6 +78,10 @@ export const BUG_SPECS: Record<BugKind, BugSpec> = {
   [BugKind.InfiniteLoop]: {
     displayName: "The Infinite Loop", description: "Circles the island, closer every lap. Break the loop.",
     maxHp: 38, speed: 4.6, radius: 0.95, castleDamage: 5, points: 800, isBoss: true,
+  },
+  [BugKind.SpaghettiCode]: {
+    displayName: "Spaghetti Code", description: "Tentacles everywhere. Leave the red circles, or dash through the slam.",
+    maxHp: 52, speed: 0.42, radius: 1.4, castleDamage: 7, points: 1200, isBoss: true,
   },
 };
 

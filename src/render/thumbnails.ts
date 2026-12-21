@@ -1,10 +1,9 @@
 import * as THREE from "three";
 import { HatId } from "../meta/hats";
 import { BugKind } from "../sim/bugs";
-import { NO_PERKS } from "../sim/perks";
-import { Difficulty } from "../sim/difficulty";
 import { spawnBug } from "../sim/bugBehaviour";
 import { createGame } from "../sim/game";
+import { defaultRun } from "../sim/state";
 import { vec } from "../sim/vec";
 import { createBugViews } from "./bugs";
 import { buildClawd, poseClawd } from "./clawd";
@@ -39,7 +38,7 @@ export function renderThumbnails(): Thumbnails {
   const bugs = Object.fromEntries(
     Object.values(BugKind).map((kind) => {
       const scene = new THREE.Scene();
-      const state = createGame({ seed: 1, difficulty: Difficulty.Normal, perks: NO_PERKS });
+      const state = createGame(defaultRun(1));
       // Bugs walk toward the origin, so standing at -z makes them face the camera.
       const bug = spawnBug(state, kind, vec(0, -5));
       bug.isIntangible = false;

@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { BUG_SPECS, BugKind } from "../src/sim/bugs";
 import { comboMultiplier, CONTEXT_MAX } from "../src/sim/combat";
 import { Difficulty } from "../src/sim/difficulty";
-import { chooseUpgrade, continueEndless, createGame, rerollUpgrades, shellReward, startGame, step, WAVE_INTRO_SECONDS } from "../src/sim/game";
+import { callWaveEarly, chooseUpgrade, continueEndless, createGame, rerollUpgrades, SKIP_TOKENS, shellReward, skipUpgrade, startGame, step, PREP_SECONDS } from "../src/sim/game";
 import { CASTLE_RADIUS, ISLAND_RADIUS } from "../src/sim/layout";
+import { ModelId } from "../src/sim/models";
 import { NO_PERKS, PerkId } from "../src/sim/perks";
 import { defaultRun, NO_INPUT, Phase } from "../src/sim/state";
 import { UpgradeId } from "../src/sim/upgrades";
@@ -19,11 +20,11 @@ describe("game flow", () => {
     expect(state.clawd.pos).toEqual(vec(0, 3.5));
   });
 
-  it("starting shows the wave intro, then begins playing", () => {
+  it("starting gives time to prepare, then begins playing", () => {
     const state = createGame(defaultRun(1));
     startGame(state);
-    expect(state.phase).toBe(Phase.WaveIntro);
-    run(state, WAVE_INTRO_SECONDS + 0.05);
+    expect(state.phase).toBe(Phase.Prep);
+    run(state, PREP_SECONDS + 0.05);
     expect(state.phase).toBe(Phase.Playing);
   });
 
@@ -37,6 +38,7 @@ describe("game flow", () => {
     const spawned = [1, 2].map(() => {
       const state = createGame(defaultRun(77));
       startGame(state);
+      callWaveEarly(state);
       run(state, 6);
       return state.bugs.map((b) => [b.kind, b.pos]);
     });
@@ -51,7 +53,7 @@ describe("game flow", () => {
     expect(state.upgradeChoices).toHaveLength(3);
     chooseUpgrade(state, state.upgradeChoices[0].id);
     expect(state.wave).toBe(2);
-    expect(state.phase).toBe(Phase.WaveIntro);
+    expect(state.phase).toBe(Phase.Prep);
   });
 
   it("refuses an upgrade that was not offered", () => {
@@ -102,6 +104,38 @@ describe("game flow", () => {
     placeBug(state, BugKind.Feature, -8, 0);
     step(state, NO_INPUT, DT);
     expect(state.phase).toBe(Phase.Upgrade);
+  });
+
+  it("calling a wave early pays tokens; waiting it out does not", () => {
+    const [hasty, patient] = [1, 1].map(() => createGame(defaultRun(1)));
+    startGame(hasty);
+    startGame(patient);
+    const tokens = hasty.bank;
+    callWaveEarly(hasty);
+    run(patient, PREP_SECONDS + 0.05);
+    expect(hasty.phase).toBe(Phase.Playing);
+    expect(hasty.bank).toBeGreaterThan(tokens);
+    expect(patient.bank).toBe(tokens);
+    expect(() => callWaveEarly(hasty)).toThrow(/expected phase prep/);
+  });
+
+  it("turning down the upgrade cards pays tokens", () => {
+    const state = emptyBeach();
+    step(state, NO_INPUT, DT);
+    const tokens = state.bank;
+    skipUpgrade(state);
+    expect(state.bank).toBe(tokens + SKIP_TOKENS);
+    expect(state.wave).toBe(2);
+  });
+
+  it("repairing the castle does not make a damaged wave flawless", () => {
+    const state = busyBeach();
+    placeBug(state, BugKind.OffByOne, 0, -2.2);
+    run(state, 1);
+    state.castleHp = state.castleMaxHp;
+    state.spawnQueue = [];
+    step(state, NO_INPUT, DT);
+    expect(state.events).toContainEqual({ type: "wave-cleared", wave: 1, isFlawless: false });
   });
 
   it("harder difficulties pay more shells for the same run", () => {
@@ -186,6 +220,15 @@ describe("snapping", () => {
     expect(state.score).toBe(10 * 4 + 20 * 2);
   });
 
+  it("a combo survives the preparation between waves", () => {
+    const state = createGame(defaultRun(1));
+    startGame(state);
+    state.combo = 7;
+    state.comboTimer = 1;
+    run(state, PREP_SECONDS - 1);
+    expect(state.combo).toBe(7);
+  });
+
   it("a combo lapses after a pause", () => {
     const state = busyBeach();
     placeBug(state, BugKind.OffByOne, 6, 5);
@@ -193,6 +236,16 @@ describe("snapping", () => {
     run(state, 3);
     expect(state.combo).toBe(0);
     expect(state.bestCombo).toBe(1);
+  });
+});
+
+describe("models", () => {
+  it("each Clawd starts differently", () => {
+    const [haiku, sonnet, opus, fable, mythos] = Object.values(ModelId).map((model) => createGame({ ...defaultRun(1), model }));
+    expect(haiku.stats.moveSpeed).toBeGreaterThan(sonnet.stats.moveSpeed);
+    expect(opus.stats.snapDamage).toBeGreaterThan(sonnet.stats.snapDamage);
+    expect(sonnet.bank).toBeGreaterThan(opus.bank);
+    expect([opus.levels[UpgradeId.LongContext], fable.levels[UpgradeId.Subagents], mythos.levels[UpgradeId.Linter]]).toEqual([1, 1, 1]);
   });
 });
 

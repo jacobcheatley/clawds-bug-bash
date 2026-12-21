@@ -1,7 +1,9 @@
 import { BUG_SPECS, BugKind, HEISENBUG_OBSERVE_RADIUS, ZERO_DAY_SURFACE_RADIUS } from "./bugs";
 import { DIFFICULTIES } from "./difficulty";
 import { CASTLE_RADIUS, CLAWD_RADIUS, ISLAND_RADIUS, SPAWN_RADIUS } from "./layout";
+import { telegraphSlam } from "./hazards";
 import type { Bug, GameState } from "./state";
+import { aroundTowers, isRevealed, slowAt } from "./towers";
 import { directionTo, distance, length, moveBy, normalize, vec, type Vec2 } from "./vec";
 import { MutatorId } from "./waves";
 
@@ -16,10 +18,22 @@ const FEATURE_FLEE_RADIUS = 5;
 const BOSS_KNOCKBACK_RADIUS = 9;
 const DUCK_LURE_RADIUS = 9;
 const DUCK_CROWD_RADIUS = 0.8;
+const REGRESSION_PULSE_SECONDS = 2.5;
+const REGRESSION_RADIUS = 3.2;
+const REGRESSION_HEAL_FRACTION = 0.34;
+const MONOLITH_SLAM_SECONDS = 4;
+const MONOLITH_SLAM_RADIUS = 2.4;
+const TENTACLE_SECONDS = 3.4;
+const TENTACLE_RADIUS = 1.9;
+const ENRAGED_TENTACLES = 3;
+const ENRAGE_HP_FRACTION = 0.5;
 
 /** Bugs get tougher and faster every wave so upgrades never outrun them for good. */
 export const waveSpeedMultiplier = (wave: number): number => 1 + Math.max(0, wave - 1) * 0.025;
-export const waveHpMultiplier = (wave: number): number => 1 + Math.max(0, wave - 1) * 0.07 + Math.max(0, wave - 15) ** 1.6 * 0.12;
+export const waveHpMultiplier = (wave: number): number => {
+  const past = Math.max(0, wave - 1);
+  return 1 + past * 0.07 + past ** 2 * 0.04;
+};
 
 export function spawnBug(state: GameState, kind: BugKind, pos: Vec2): Bug {
   const spec = BUG_SPECS[kind];
@@ -37,6 +51,8 @@ export function spawnBug(state: GameState, kind: BugKind, pos: Vec2): Bug {
     forksLeft: kind === BugKind.ForkBomb ? FORKS_PER_BOMB : 0,
     abilityTimer: 0,
     burnTimer: 0,
+    isBounty: false,
+    isEnraged: false,
   };
   state.bugs.push(bug);
   if (spec.isBoss) state.events.push({ type: "boss-spawned", kind });
@@ -53,9 +69,13 @@ export function updateBugs(state: GameState, dt: number): void {
     if (isFrozen) continue;
     bug.age += dt;
     updateTangibility(state, bug);
+    enrageBoss(state, bug);
     useAbility(state, bug, dt);
     bug.pos = moveBy(bug.pos, steer(state, bug), speedOf(state, bug) * dt);
-    if (!bug.isIntangible) pushOutOfClawd(state, bug);
+    if (!bug.isIntangible) {
+      pushOutOfClawd(state, bug);
+      if (!BUG_SPECS[bug.kind].isBoss) bug.pos = aroundTowers(state, bug.pos, BUG_SPECS[bug.kind].radius);
+    }
 
     if (bug.kind === BugKind.Feature) {
       if (bug.age > FEATURE_LIFETIME_SECONDS) {
@@ -67,6 +87,7 @@ export function updateBugs(state: GameState, dt: number): void {
     const spec = BUG_SPECS[bug.kind];
     if (length(bug.pos) > CASTLE_RADIUS + spec.radius * 0.5) continue;
     state.castleHp = Math.max(0, state.castleHp - spec.castleDamage);
+    state.wasCastleHitThisWave = true;
     state.events.push({ type: "castle-hit", damage: spec.castleDamage, pos: { ...bug.pos } });
     if (spec.isBoss) bug.pos = moveBy(CASTLE_POS, outward(bug.pos), BOSS_KNOCKBACK_RADIUS);
     else removed.add(bug);
@@ -80,13 +101,13 @@ function outward(pos: Vec2): Vec2 {
 
 function speedOf(state: GameState, bug: Bug): number {
   const rush = state.mutator === MutatorId.FridayDeploy ? 1.25 : 1;
-  return BUG_SPECS[bug.kind].speed * waveSpeedMultiplier(state.wave) * DIFFICULTIES[state.config.difficulty].bugSpeed * rush;
+  return BUG_SPECS[bug.kind].speed * waveSpeedMultiplier(state.wave) * DIFFICULTIES[state.config.difficulty].bugSpeed * rush * (1 - slowAt(state, bug));
 }
 
 function updateTangibility(state: GameState, bug: Bug): void {
   if (bug.kind === BugKind.Heisenbug) {
-    bug.isIntangible = isHeisenbugPhased(bug, state.clawd.pos);
-  } else if (bug.kind === BugKind.ZeroDay && bug.isIntangible && length(bug.pos) < ZERO_DAY_SURFACE_RADIUS) {
+    bug.isIntangible = isHeisenbugPhased(bug, state.clawd.pos) && !isRevealed(state, bug.pos);
+  } else if (bug.kind === BugKind.ZeroDay && bug.isIntangible && (length(bug.pos) < ZERO_DAY_SURFACE_RADIUS || isRevealed(state, bug.pos))) {
     bug.isIntangible = false;
     state.events.push({ type: "bug-surfaced", pos: { ...bug.pos } });
   }
@@ -95,6 +116,20 @@ function updateTangibility(state: GameState, bug: Bug): void {
 export function isHeisenbugPhased(bug: Bug, observer: Vec2): boolean {
   if (distance(bug.pos, observer) > HEISENBUG_OBSERVE_RADIUS) return false;
   return bug.age % HEISENBUG_CYCLE_SECONDS > HEISENBUG_SOLID_SECONDS;
+}
+
+/** Once, at half health: each boss answers with something new. */
+function enrageBoss(state: GameState, bug: Bug): void {
+  if (!BUG_SPECS[bug.kind].isBoss || bug.isEnraged || bug.hp > bug.maxHp * ENRAGE_HP_FRACTION) return;
+  bug.isEnraged = true;
+  bug.abilityTimer = 0;
+  state.events.push({ type: "boss-enraged", kind: bug.kind, pos: { ...bug.pos } });
+  const escort = bug.kind === BugKind.Heisenbug ? BugKind.RaceCondition : bug.kind === BugKind.InfiniteLoop ? BugKind.ForkBomb : null;
+  if (escort === null) return;
+  for (let i = 0; i < 4; i++) {
+    const angle = (i / 4) * Math.PI * 2;
+    spawnBug(state, escort, vec(bug.pos.x + Math.cos(angle) * 1.8, bug.pos.z + Math.sin(angle) * 1.8));
+  }
 }
 
 function useAbility(state: GameState, bug: Bug, dt: number): void {
@@ -107,7 +142,24 @@ function useAbility(state: GameState, bug: Bug, dt: number): void {
     copy.hp = bug.hp;
     state.events.push({ type: "bug-forked", pos: { ...bug.pos } });
   }
-  if (bug.kind === BugKind.Monolith && bug.abilityTimer >= MONOLITH_SPAWN_SECONDS) {
+  if (bug.kind === BugKind.Regression && bug.abilityTimer >= REGRESSION_PULSE_SECONDS) {
+    bug.abilityTimer = 0;
+    const hurt = state.bugs.filter((b) => b !== bug && b.hp > 0 && b.hp < b.maxHp && !BUG_SPECS[b.kind].isBoss && distance(b.pos, bug.pos) < REGRESSION_RADIUS);
+    for (const patient of hurt) patient.hp = Math.min(patient.maxHp, patient.hp + patient.maxHp * REGRESSION_HEAL_FRACTION);
+    if (hurt.length > 0) state.events.push({ type: "regression-pulse", pos: { ...bug.pos }, radius: REGRESSION_RADIUS });
+  }
+  if (bug.kind === BugKind.SpaghettiCode && bug.abilityTimer >= TENTACLE_SECONDS) {
+    bug.abilityTimer = 0;
+    telegraphSlam(state, state.clawd.pos, TENTACLE_RADIUS);
+    for (let i = 1; i < (bug.isEnraged ? ENRAGED_TENTACLES : 1); i++) {
+      telegraphSlam(state, state.towers.length > 0 ? state.rng.pick(state.towers).pos : vec(state.clawd.pos.x + i * 3, state.clawd.pos.z), TENTACLE_RADIUS);
+    }
+  }
+  if (bug.kind === BugKind.Monolith && bug.isEnraged) {
+    if (bug.abilityTimer < MONOLITH_SLAM_SECONDS) return;
+    bug.abilityTimer = 0;
+    telegraphSlam(state, state.clawd.pos, MONOLITH_SLAM_RADIUS);
+  } else if (bug.kind === BugKind.Monolith && bug.abilityTimer >= MONOLITH_SPAWN_SECONDS) {
     bug.abilityTimer = 0;
     spawnBug(state, BugKind.OffByOne, moveBy(bug.pos, outward(bug.pos), 1.5));
     state.events.push({ type: "bug-forked", pos: { ...bug.pos } });
@@ -124,7 +176,7 @@ function steer(state: GameState, bug: Bug): Vec2 {
   const inward = directionTo(bug.pos, CASTLE_POS);
   const sideways = vec(-inward.z, inward.x);
   if (bug.kind === BugKind.RaceCondition) return blend(inward, sideways, Math.sin(bug.age * 6) * 1.4);
-  if (bug.kind === BugKind.InfiniteLoop) return blend(inward, sideways, length(bug.pos) > ISLAND_RADIUS ? 2 : 7);
+  if (bug.kind === BugKind.InfiniteLoop) return blend(inward, sideways, (length(bug.pos) > ISLAND_RADIUS ? 2 : 7) * (bug.isEnraged ? -1 : 1));
   return inward;
 }
 

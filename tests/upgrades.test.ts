@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { BugKind } from "../src/sim/bugs";
 import { step } from "../src/sim/game";
+import { ModelId } from "../src/sim/models";
 import { NO_PERKS } from "../src/sim/perks";
 import { dropPowerUp } from "../src/sim/pickups";
 import { createRng } from "../src/sim/rng";
 import { NO_INPUT, PowerUpKind } from "../src/sim/state";
-import { deriveStats, offerUpgrades, UpgradeId, UPGRADES, type UpgradeLevels } from "../src/sim/upgrades";
+import { chestUpgrade, deriveStats, offerUpgrades, UpgradeId, UPGRADES, type UpgradeLevels } from "../src/sim/upgrades";
 import { distance, vec } from "../src/sim/vec";
 import { busyBeach, DT, input, placeBug, run } from "./helpers";
 
@@ -30,18 +31,31 @@ describe("upgrade offers", () => {
     }
   });
 
+  it("cards that continue the build come up more often", () => {
+    const seeds = Array.from({ length: 400 }, (_, seed) => seed);
+    const appearances = (levels: UpgradeLevels) => seeds.filter((seed) => offeredIds(levels, FULL, seed).includes(UpgradeId.Linter)).length;
+    expect(appearances({ [UpgradeId.DoubleSnip]: 1 })).toBeGreaterThan(appearances({}) * 1.2);
+  });
+
+  it("a chest completes a ready evolution, else levels something owned, else is empty", () => {
+    const rng = createRng(5);
+    expect(chestUpgrade({ [UpgradeId.Subagents]: 2, [UpgradeId.Scuttle]: 2 }, rng)?.id).toBe(UpgradeId.AgentSwarm);
+    expect(chestUpgrade({ [UpgradeId.Linter]: 1 }, rng)?.id).toBe(UpgradeId.Linter);
+    expect(chestUpgrade(Object.fromEntries(UPGRADES.map((u) => [u.id, u.maxLevel])), rng)).toBeUndefined();
+  });
+
   it("still offers something once everything is maxed out", () => {
     const maxed = Object.fromEntries(UPGRADES.map((u) => [u.id, u.maxLevel]));
     expect(offeredIds(maxed)).toEqual([UpgradeId.FreshContext]);
   });
 
   it("every upgrade except the instant ones changes Clawd's stats", () => {
-    const base = deriveStats({}, NO_PERKS);
+    const base = deriveStats({}, NO_PERKS, ModelId.Sonnet);
     const instant = [UpgradeId.Patch, UpgradeId.FreshContext];
     for (const upgrade of UPGRADES.filter((u) => !instant.includes(u.id))) {
       const ingredients = Object.fromEntries((upgrade.evolvesFrom ?? []).map((id) => [id, 2]));
-      const before = upgrade.evolvesFrom ? deriveStats(ingredients, NO_PERKS) : base;
-      expect(deriveStats({ ...ingredients, [upgrade.id]: 1 }, NO_PERKS), upgrade.title).not.toEqual(before);
+      const before = upgrade.evolvesFrom ? deriveStats(ingredients, NO_PERKS, ModelId.Sonnet) : base;
+      expect(deriveStats({ ...ingredients, [upgrade.id]: 1 }, NO_PERKS, ModelId.Sonnet), upgrade.title).not.toEqual(before);
     }
   });
 });
@@ -78,6 +92,14 @@ describe("abilities", () => {
     run(state, 4);
     expect(state.castleHp).toBe(state.castleMaxHp);
     expect(state.bugsSquashed).toBe(1);
+  });
+
+  it("a reverted claw hits on the way out and again on the way back", () => {
+    const state = busyBeach({ [UpgradeId.Revert]: 1 });
+    const boss = placeBug(state, BugKind.Monolith, 8, 5);
+    run(state, 1.6);
+    expect(boss.hp).toBe(boss.maxHp - 2);
+    expect(state.thrownClaws).toHaveLength(0);
   });
 
   it("chain of thought arcs critical hits to nearby bugs", () => {

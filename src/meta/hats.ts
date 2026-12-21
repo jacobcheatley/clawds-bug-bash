@@ -9,6 +9,9 @@ export enum HatId {
   Wizard = "wizard",
   Duck = "duck",
   Crown = "crown",
+  Antlers = "antlers",
+  HardHat = "hard-hat",
+  Turtle = "turtle",
 }
 
 export type HatSource = { kind: "free" } | { kind: "shells"; cost: number } | { kind: "achievement"; id: AchievementId };
@@ -28,4 +31,7 @@ export const HATS: Record<HatId, Hat> = {
   [HatId.Wizard]: { title: "10x wizard", icon: "🧙", source: { kind: "shells", cost: 200 } },
   [HatId.Duck]: { title: "Duck on head", icon: "🦆", source: { kind: "achievement", id: AchievementId.DuckDebugger } },
   [HatId.Crown]: { title: "Shipped it", icon: "👑", source: { kind: "achievement", id: AchievementId.LoopBroken } },
+  [HatId.Antlers]: { title: "Reindeer antlers", icon: "🦌", source: { kind: "free" } },
+  [HatId.HardHat]: { title: "Site engineer", icon: "👷", source: { kind: "achievement", id: AchievementId.FullStack } },
+  [HatId.Turtle]: { title: "Hatchling", icon: "🐢", source: { kind: "achievement", id: AchievementId.SafeRelease } },
 };

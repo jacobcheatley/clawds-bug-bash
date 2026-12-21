@@ -1,21 +1,24 @@
-import { Sound } from "./audio";
+import { Scene, type MusicMood } from "./audio/music";
+import { Sound } from "./audio/sound";
+import { presentEvent, type Feedback } from "./feedback";
 import { Controls } from "./input";
 import { ACHIEVEMENT_SHELLS, ACHIEVEMENTS } from "./meta/achievements";
 import { buyPerk, dailySeed, localDateKey, parseProfile, wearHat } from "./meta/profile";
 import { RunTracker } from "./meta/runTracker";
 import { themeIndexForWave, themeName } from "./render/atmosphere";
-import { BUG_LOOKS } from "./render/bugs";
-import { powerUpColor } from "./render/props";
 import { renderThumbnails, type Thumbnails } from "./render/thumbnails";
 import { BUG_SPECS, type BugKind } from "./sim/bugs";
 import { Difficulty } from "./sim/difficulty";
-import { chooseUpgrade, continueEndless, createGame, rerollUpgrades, startGame, step } from "./sim/game";
+import { ModelId } from "./sim/models";
+import { callWaveEarly, chooseUpgrade, continueEndless, createGame, isSnapUseful, rerollUpgrades, skipUpgrade, startGame, step } from "./sim/game";
 import { NO_PERKS } from "./sim/perks";
-import { Phase, PowerUpKind, type GameEvent, type GameState, type RunConfig } from "./sim/state";
-import { upgradeById, type Upgrade } from "./sim/upgrades";
+import { defaultRun, Phase, type GameEvent, type GameState, type RunConfig } from "./sim/state";
+import type { Upgrade } from "./sim/upgrades";
 import { vec } from "./sim/vec";
 import { BOSS_WAVE_EVERY, MUTATORS } from "./sim/waves";
 import { Stage } from "./stage";
+import { BuildPanel } from "./ui/buildPanel";
+import { coachHint } from "./ui/coach";
 import { byId } from "./ui/dom";
 import { Hud } from "./ui/hud";
 import { Notices } from "./ui/notices";
@@ -27,22 +30,28 @@ const PROFILE_KEY = "clawd-bug-bash.profile";
 /** Mashing the snap button as a wave ends must not pick a card. */
 const MENU_GRACE_SECONDS = 0.5;
 const GAME_OVER_DELAY_SECONDS = 1.4;
+/** This many bugs on the beach is as busy as the music gets. */
+const CROWD_FOR_FULL_INTENSITY = 20;
+const HIT_STOP_SECONDS = 0.04;
+/** Towers can land many critical hits a second; pausing for each would only stutter. */
+const HIT_STOP_REST_SECONDS = 0.35;
+const COUNTDOWN_FROM_SECONDS = 3;
 
-const POWER_UP_TEXT: Record<PowerUpKind, [string, string]> = {
-  [PowerUpKind.Coffee]: ["Coffee!", "everything is faster"],
-  [PowerUpKind.Breakpoint]: ["Breakpoint!", "all bugs are paused"],
-  [PowerUpKind.RubberDuck]: ["Rubber duck!", "bugs stop to explain themselves"],
-  [PowerUpKind.SandBucket]: ["Bucket of sand!", "the castle is patched up"],
-};
-
-const profile = parseProfile(localStorage.getItem(PROFILE_KEY), new Date());
+const savedProfile = localStorage.getItem(PROFILE_KEY);
+const profile = parseProfile(savedProfile, new Date());
+if (savedProfile === null && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  Object.assign(profile.settings, { screenShake: 0, reduceFlashing: true });
+}
 const saveProfile = () => localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
 
 const sound = new Sound();
 const stage = new Stage(byId("scene") as HTMLCanvasElement, byId("float-layer"));
 const notices = new Notices(byId("toasts"), byId("banner"));
 const screenRoot = byId("screen");
-const hud = new Hud(byId("hud"), () => pause());
+const buildPanel = new BuildPanel((isDone) => {
+  if (!isDone) sound.refuse();
+});
+const hud = new Hud(byId("hud"), buildPanel, () => pause(), () => callWave());
 
 let run = menuBackdrop();
 let tracker = new RunTracker(profile, null);
@@ -53,15 +62,32 @@ let isPaused = false;
 let screenAge = 0;
 let slowMotionTime = 0;
 let hitStopTime = 0;
+let hitStopRestTime = 0;
 let gameOverIn: number | null = null;
 let thumbnails: Thumbnails | null = null;
 const introducedKinds = new Set<BugKind>();
 
-const isPlaying = () => !isScreenOpen && (run.phase === Phase.Playing || run.phase === Phase.WaveIntro);
+const isPlaying = () => !isScreenOpen && (run.phase === Phase.Playing || run.phase === Phase.Prep);
 const controls = new Controls(isPlaying, byId("touch-controls"));
 
+const feedback: Feedback = {
+  stage, sound, notices, settings: profile.settings,
+  slowDown(seconds) {
+    slowMotionTime = seconds;
+  },
+  pauseOnHit() {
+    if (hitStopRestTime === 0) [hitStopTime, hitStopRestTime] = [HIT_STOP_SECONDS, HIT_STOP_REST_SECONDS];
+  },
+  flashDanger() {
+    byId("vignette").animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 450 });
+  },
+  rumble(strength, milliseconds) {
+    controls.rumble(strength * profile.settings.screenShake, milliseconds);
+  },
+};
+
 function menuBackdrop(): GameState {
-  return createGame({ seed: 1, difficulty: Difficulty.Normal, perks: NO_PERKS });
+  return createGame({ ...defaultRun(1), model: profile.settings.model });
 }
 
 function openScreen(screen: HTMLElement): void {
@@ -91,7 +117,6 @@ function showMenu(): void {
   stage.reset();
   hud.show(false);
   notices.clear();
-  sound.setMood(0, false);
   openScreen(menuScreen(profile, {
     play: () => startRun(null),
     playDaily: () => startRun(localDateKey(new Date())),
@@ -100,6 +125,11 @@ function showMenu(): void {
     openSettings: () => showSettings(showMenu),
     setDifficulty(difficulty) {
       profile.settings.difficulty = difficulty;
+      saveProfile();
+      showMenu();
+    },
+    setModel(model) {
+      profile.settings.model = model;
       saveProfile();
       showMenu();
     },
@@ -136,10 +166,10 @@ function showSettings(onBack: () => void): void {
 }
 
 function startRun(dailyDate: string | null): void {
-  // The daily build is the same challenge for everyone, so perks and difficulty stay out of it.
+  // The daily build is the same challenge for everyone, so perks, model and difficulty stay out of it.
   const config: RunConfig = dailyDate
-    ? { seed: dailySeed(dailyDate), difficulty: Difficulty.Normal, perks: NO_PERKS }
-    : { seed: Date.now(), difficulty: profile.settings.difficulty, perks: { ...profile.perks } };
+    ? { seed: dailySeed(dailyDate), difficulty: Difficulty.Normal, perks: NO_PERKS, model: ModelId.Sonnet }
+    : { seed: Date.now(), difficulty: profile.settings.difficulty, perks: { ...profile.perks }, model: profile.settings.model };
   lastDailyDate = dailyDate;
   run = createGame(config);
   tracker = new RunTracker(profile, dailyDate);
@@ -149,11 +179,13 @@ function startRun(dailyDate: string | null): void {
   notices.clear();
   introducedKinds.clear();
   closeScreen();
+  hud.reset();
   hud.show(true);
   startGame(run);
-  if (profile.runs > 0) return;
-  notices.toast("Snap bugs", "with Space when they are inside your white ring.");
-  notices.toast("Grab tokens", "to fill the context window, then press Q.");
+}
+
+function callWave(): void {
+  if (isPlaying() && run.phase === Phase.Prep) callWaveEarly(run);
 }
 
 function endRun(isVictory: boolean): void {
@@ -176,11 +208,19 @@ function reopenPause(): void {
 }
 
 function showUpgrades(): void {
-  openScreen(upgradeScreen(run, pickUpgrade, () => {
-    rerollUpgrades(run);
-    sound.click();
-    showUpgrades();
-  }));
+  openScreen(upgradeScreen(run, getThumbnails(), { choose: pickUpgrade, reroll, skip }));
+}
+
+function reroll(): void {
+  rerollUpgrades(run);
+  sound.click();
+  showUpgrades();
+}
+
+function skip(): void {
+  skipUpgrade(run);
+  sound.purchase();
+  closeScreen();
 }
 
 function pickUpgrade(upgrade: Upgrade): void {
@@ -195,12 +235,15 @@ function onPhaseEvent(event: GameEvent): void {
     const isBoss = event.wave % BOSS_WAVE_EVERY === 0;
     const subtitle = mutator ? `${mutator.title}: ${mutator.description}` : isBoss ? "something big is compiling..." : isNewAct ? themeName(event.wave) : "";
     notices.announce(`Wave ${event.wave}`, subtitle, mutator || isNewAct ? 2.4 : 1.7);
-    if (isBoss) sound.bossWarning();
-    else sound.waveStart();
+    sound.prepStarted();
     if (isNewAct && event.wave > 1) {
       stage.world.celebrateGrowth();
       stage.effects.burst(vec(0, 2), 0xf2d39b, 40, { speed: 5, height: 1.5 });
     }
+  } else if (event.type === "wave-landed") {
+    if (event.bonusTokens > 0) stage.effects.floatText(run.clawd.pos, `+${event.bonusTokens} 🪙`, "big");
+    if (run.wave % BOSS_WAVE_EVERY === 0) sound.bossWarning();
+    else sound.waveLanded();
   } else if (event.type === "wave-cleared") {
     stage.celebrate(1.2);
     sound.waveCleared();
@@ -222,111 +265,9 @@ function onPhaseEvent(event: GameEvent): void {
 }
 
 function onEvent(event: GameEvent): void {
-  const { effects } = stage;
-  switch (event.type) {
-    case "snap":
-      stage.playSnap();
-      sound.snap(event.hits);
-      effects.ring(event.pos, event.radius, 0xffffff, 0.22);
-      if (event.hits >= 3) effects.shake(0.2);
-      break;
-    case "bug-hit":
-      effects.burst(event.pos, 0xfff1d6, 4, { speed: 2.5 });
-      if (event.isCrit) {
-        sound.crit();
-        hitStopTime = 0.04;
-      }
-      if (profile.settings.showDamageNumbers && (event.isCrit || event.damage > 1)) {
-        effects.floatText(event.pos, `${event.damage}${event.isCrit ? "!" : ""}`, event.isCrit ? "crit" : "damage");
-      }
-      break;
-    case "chain":
-      effects.arc(event.from, event.to, 0xfff27a);
-      sound.chain();
-      break;
-    case "bug-killed": {
-      const isBoss = BUG_SPECS[event.kind].isBoss;
-      effects.burst(event.pos, BUG_LOOKS[event.kind].body, isBoss ? 90 : 14, { speed: isBoss ? 8 : 4.5 });
-      effects.floatText(event.pos, `+${event.points}`, event.points >= 100 ? "big" : "");
-      sound.squash(run.combo);
-      if (isBoss) {
-        effects.shake(1);
-        effects.ring(event.pos, 9, BUG_LOOKS[event.kind].body, 0.8);
-        slowMotionTime = 0.9;
-        sound.bossDefeated();
-        notices.announce(`${BUG_SPECS[event.kind].displayName} squashed!`, "", 2);
-      }
-      break;
-    }
-    case "bug-forked":
-      effects.burst(event.pos, 0xff7a2f, 8, { speed: 3 });
-      break;
-    case "bug-surfaced":
-      effects.burst(event.pos, 0xd9b678, 18, { speed: 4, height: 0 });
-      sound.surfaced();
-      break;
-    case "boss-spawned":
-      effects.shake(0.5);
-      notices.announce(BUG_SPECS[event.kind].displayName, BUG_SPECS[event.kind].description, 3.2);
-      introducedKinds.add(event.kind);
-      break;
-    case "feature-escaped":
-      effects.burst(event.pos, 0xffc93c, 12);
-      notices.toast("The Feature got away.", "It has been moved to the next sprint.");
-      break;
-    case "castle-hit":
-      effects.burst(event.pos, 0xe8c286, 18);
-      effects.floatText(event.pos, `-${event.damage}`, "hurt");
-      effects.shake(0.35 + event.damage * 0.08);
-      sound.castleHit();
-      if (!profile.settings.reduceFlashing) {
-        byId("vignette").animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 450 });
-      }
-      break;
-    case "token-collected":
-      sound.token();
-      break;
-    case "power-up-collected": {
-      const [title, text] = POWER_UP_TEXT[event.kind];
-      notices.toast(title, text);
-      sound.powerUp(event.kind);
-      effects.ring(event.pos, 3, powerUpColor(event.kind), 0.5);
-      if (event.kind === PowerUpKind.Breakpoint) effects.disc(event.pos, 18, 0x9fd8ff, 0.7);
-      break;
-    }
-    case "bubble-fired":
-      sound.bubble();
-      break;
-    case "bubble-popped":
-      sound.bubblePop();
-      effects.ring(event.pos, event.radius, 0xbfeaff, 0.2);
-      break;
-    case "dash":
-      effects.burst(event.pos, 0xf2d39b, 10, { speed: 3, height: 0.1 });
-      sound.dash();
-      break;
-    case "ultrathink":
-      effects.disc(event.pos, event.radius, 0xc38bff, 0.6);
-      effects.ring(event.pos, event.radius, 0xc38bff, 0.6);
-      effects.ring(event.pos, event.radius * 0.7, 0x8fb8ff, 0.45);
-      effects.burst(event.pos, 0xc38bff, 50, { speed: 8 });
-      effects.shake(0.7);
-      slowMotionTime = 0.25;
-      sound.ultrathink();
-      break;
-    case "upgrade-chosen": {
-      const { evolvesFrom, title, description } = upgradeById(event.id);
-      sound.upgrade(evolvesFrom !== undefined);
-      effects.ring(run.clawd.pos, 4, evolvesFrom ? 0xffd35c : 0xd97757, 0.6);
-      if (evolvesFrom) {
-        effects.confetti(run.clawd.pos, 80);
-        notices.toast(`Evolved: ${title}!`, description);
-      }
-      break;
-    }
-    default:
-      onPhaseEvent(event);
-  }
+  // The announcement of a boss says what it is, so it needs no second introduction.
+  if (event.type === "boss-spawned") introducedKinds.add(event.kind);
+  if (!presentEvent(event, run, feedback)) onPhaseEvent(event);
 }
 
 function introduceNewBugs(): void {
@@ -355,6 +296,9 @@ function driveMenuWithGamepad(): void {
   const menu = controls.readMenu();
   if (!isScreenOpen) {
     if (menu.isPause) pause();
+    if (menu.isNextBuild) buildPanel.selectNext();
+    if (menu.isBuild) buildPanel.chooseSelected();
+    if (menu.isCallWave) callWave();
     return;
   }
   if (menu.isPause && isPaused) {
@@ -380,25 +324,48 @@ window.addEventListener("keydown", (event) => {
   const isPauseKey = event.code === "KeyP" || event.code === "Escape";
   if (isPauseKey && isPaused) closeScreen();
   else if (isPauseKey) pause();
+  if (isPlaying()) {
+    if (event.code === "KeyF" || event.code === "Enter") callWave();
+    if (/^Digit[1-4]$/.test(event.code)) buildPanel.choose(Number(event.code.at(-1)) - 1);
+  }
   if (!isScreenOpen || screenAge < MENU_GRACE_SECONDS) return;
   if (run.phase === Phase.Upgrade) {
     const upgrade = run.upgradeChoices[["Digit1", "Digit2", "Digit3"].indexOf(event.code)];
     if (upgrade) pickUpgrade(upgrade);
-    else if (event.code === "KeyR" && run.rerollsLeft > 0) {
-      rerollUpgrades(run);
-      sound.click();
-      showUpgrades();
-    }
+    else if (event.code === "KeyR" && run.rerollsLeft > 0) reroll();
+    else if (event.code === "KeyT") skip();
   } else if (event.code === "Enter" && document.activeElement === document.body) {
     screenRoot.querySelector<HTMLButtonElement>(".primary")?.click();
   }
 });
 window.addEventListener("pointerdown", () => sound.unlock());
+screenRoot.addEventListener("click", (event) => {
+  if (event.target instanceof Element && event.target.closest("button")) sound.click();
+});
 window.addEventListener("blur", () => pause());
 document.addEventListener("visibilitychange", () => (document.hidden ? sound.suspend() : sound.resume()));
 
 let lastFrameAt = performance.now();
 let accumulator = 0;
+
+function musicMood(): MusicMood {
+  const isBossAlive = run.bugs.some((b) => BUG_SPECS[b.kind].isBoss);
+  const scene = run.phase === Phase.Title ? Scene.Menu : isBossAlive ? Scene.Boss : run.phase === Phase.Playing ? Scene.Wave : Scene.Prep;
+  return {
+    scene,
+    actIndex: themeIndexForWave(run.wave),
+    // In quarters, so the mix only moves when something has really changed.
+    intensity: Math.round(Math.min(1, run.bugs.length / CROWD_FOR_FULL_INTENSITY) * 4) / 4,
+    isCastleInDanger: run.castleHp / run.castleMaxHp <= 0.3,
+    isFestive: profile.settings.festiveDecorations,
+    isMuffled: isPaused || run.clawd.stunTimeLeft > 0,
+  };
+}
+
+/** Ticks as the last seconds of preparation run out. */
+function countDown(previousTimer: number): void {
+  if (run.phase === Phase.Prep && run.phaseTimer < COUNTDOWN_FROM_SECONDS && Math.ceil(run.phaseTimer) < Math.ceil(previousTimer)) sound.countdown();
+}
 
 function frame(now: number): void {
   const realDt = Math.min(MAX_FRAME_SECONDS, (now - lastFrameAt) / 1000);
@@ -409,13 +376,19 @@ function frame(now: number): void {
 
   slowMotionTime = Math.max(0, slowMotionTime - realDt);
   hitStopTime = Math.max(0, hitStopTime - realDt);
+  hitStopRestTime = Math.max(0, hitStopRestTime - realDt);
   const dt = hitStopTime > 0 ? 0 : realDt * (slowMotionTime > 0 ? 0.3 : 1);
   if (isPlaying()) {
-    const intent = controls.read();
     accumulator += dt;
-    while (accumulator >= SIM_DT) {
-      step(run, intent, SIM_DT);
-      accumulator -= SIM_DT;
+    // Reading clears latched taps, so only read on frames that will act on them.
+    if (accumulator >= SIM_DT) {
+      const intent = controls.read();
+      const { phaseTimer } = run;
+      while (accumulator >= SIM_DT) {
+        step(run, { ...intent, snap: intent.snap || (profile.settings.autoSnap && isSnapUseful(run)) }, SIM_DT);
+        accumulator -= SIM_DT;
+      }
+      countDown(phaseTimer);
     }
   }
   drainEvents();
@@ -426,10 +399,10 @@ function frame(now: number): void {
     if (gameOverIn <= 0) endRun(false);
   }
 
-  const act = themeIndexForWave(run.wave);
+  sound.setMood(musicMood());
   if (run.phase !== Phase.Title) {
-    hud.update(run);
-    sound.setMood(act, run.bugs.some((b) => BUG_SPECS[b.kind].isBoss));
+    buildPanel.update(run);
+    hud.update(run, getThumbnails(), coachHint(run, profile.runs, controls.isTouch));
   }
   stage.render(run, time, realDt, profile.settings);
   if (stage.world.atmosphere.didThunder) sound.thunder();
@@ -438,6 +411,8 @@ function frame(now: number): void {
 
 applySettings();
 showMenu();
+// Rendering these takes long enough to drop frames, so it is done before anything moves.
+getThumbnails();
 requestAnimationFrame(frame);
 
 declare global {

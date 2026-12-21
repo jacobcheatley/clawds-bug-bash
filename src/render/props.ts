@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { POWER_UP_LIFETIME_SECONDS, TOKEN_LIFETIME_SECONDS } from "../sim/pickups";
-import { PowerUpKind, type Bubble, type Duck, type PowerUp, type Subagent, type Token } from "../sim/state";
+import { PowerUpKind, type Bubble, type Duck, type PowerUp, type Subagent, type ThrownClaw, type Token } from "../sim/state";
 import { buildClawd, poseClawd, type ClawdRig } from "./clawd";
 import { EntityViews, shared } from "./entityViews";
 import { buildDuck } from "./hats";
@@ -13,6 +13,9 @@ const tokenMaterial = shared(new THREE.MeshStandardMaterial({ color: 0xffc27a, e
 const bubbleGeometry = shared(new THREE.SphereGeometry(0.3, 12, 10));
 const bubbleMaterial = shared(new THREE.MeshStandardMaterial({ color: 0xbfeaff, emissive: 0x4aa8d8, emissiveIntensity: 0.5, transparent: true, opacity: 0.65, roughness: 0.05 }));
 
+const clawGeometry = shared(new THREE.BoxGeometry(0.75, 0.16, 0.2));
+const clawMaterial = shared(new THREE.MeshStandardMaterial({ color: 0xff9a6b, emissive: 0xd97757, emissiveIntensity: 0.5, flatShading: true }));
+
 const matte = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, flatShading: true });
 
 const POWER_UP_GLOW: Record<PowerUpKind, number> = {
@@ -20,6 +23,7 @@ const POWER_UP_GLOW: Record<PowerUpKind, number> = {
   [PowerUpKind.Breakpoint]: 0xff5b5b,
   [PowerUpKind.RubberDuck]: 0xffe14d,
   [PowerUpKind.SandBucket]: 0x6be6a0,
+  [PowerUpKind.Chest]: 0xffd35c,
 };
 export const powerUpColor = (kind: PowerUpKind): number => POWER_UP_GLOW[kind];
 
@@ -54,6 +58,14 @@ function buildPowerUpModel(kind: PowerUpKind): THREE.Object3D {
       add(new THREE.SphereGeometry(0.33, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2), 0xf2d39b, 0, 0.24, 0);
       add(new THREE.TorusGeometry(0.34, 0.03, 5, 14, Math.PI), 0xffffff, 0, 0.24, 0);
       break;
+    case PowerUpKind.Chest: {
+      add(new THREE.BoxGeometry(0.95, 0.5, 0.65), 0xc2402a, 0, -0.1, 0);
+      add(new THREE.BoxGeometry(1.0, 0.2, 0.7), 0xd95a3f, 0, 0.24, 0);
+      add(new THREE.BoxGeometry(0.16, 0.74, 0.72), 0xffd35c, 0, 0, 0);
+      add(new THREE.BoxGeometry(1.02, 0.74, 0.14), 0xffd35c, 0, 0, 0);
+      for (const side of [-1, 1]) add(new THREE.TorusGeometry(0.14, 0.05, 5, 10), 0xffd35c, side * 0.15, 0.46, 0).rotation.z = side * 0.6;
+      break;
+    }
   }
   return group;
 }
@@ -85,7 +97,7 @@ export function createPropViews(scene: THREE.Scene) {
       model.position.y = 0.85 + Math.sin(time * 3) * 0.12;
       model.rotation.y = time * 1.6;
       beam.scale.x = beam.scale.z = 1 + Math.sin(time * 5) * 0.08;
-      root.visible = !isBlinkedOff(powerUp.age, POWER_UP_LIFETIME_SECONDS);
+      root.visible = powerUp.kind === PowerUpKind.Chest || !isBlinkedOff(powerUp.age, POWER_UP_LIFETIME_SECONDS);
     },
   });
 
@@ -120,7 +132,25 @@ export function createPropViews(scene: THREE.Scene) {
     },
   });
 
-  return { tokens, powerUps, bubbles, ducks, subagents };
+  const thrownClaws = new EntityViews<ThrownClaw, { root: THREE.Group }>(scene, {
+    build() {
+      const root = new THREE.Group();
+      for (const side of [-1, 1]) {
+        const pincer = new THREE.Mesh(clawGeometry, clawMaterial);
+        pincer.position.z = side * 0.16;
+        pincer.rotation.y = side * 0.5;
+        pincer.castShadow = true;
+        root.add(pincer);
+      }
+      return { root };
+    },
+    pose({ root }, claw) {
+      root.position.set(claw.pos.x, 0.65, claw.pos.z);
+      root.rotation.y = claw.age * 22;
+    },
+  });
+
+  return { tokens, powerUps, bubbles, ducks, subagents, thrownClaws };
 }
 
 /** A ring of flickering flames around the castle, sized to the firewall's real reach. */

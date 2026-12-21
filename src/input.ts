@@ -23,13 +23,16 @@ const KEY_ACTIONS: Record<string, Action> = {
 const STICK_DEADZONE = 0.2;
 const TOUCH_STICK_RADIUS_PX = 56;
 /** Indexes in the standard gamepad mapping. */
-const PAD = { a: 0, b: 1, x: 2, y: 3, start: 9, up: 12, down: 13, left: 14, right: 15 } as const;
+const PAD = { a: 0, b: 1, x: 2, y: 3, leftBumper: 4, rightBumper: 5, view: 8, start: 9, up: 12, down: 13, left: 14, right: 15 } as const;
 
 export interface MenuInput {
   /** -1 previous, 1 next, 0 none. */
   step: number;
   isConfirm: boolean;
   isPause: boolean;
+  isNextBuild: boolean;
+  isBuild: boolean;
+  isCallWave: boolean;
 }
 
 /** Merges keyboard, gamepad and touch into one frame of intent. */
@@ -40,7 +43,7 @@ export class Controls {
   private touchMove: Vec2 = vec(0, 0);
   private padWasDown: boolean[] = [];
 
-  constructor(private readonly isPlaying: () => boolean, touchLayer: HTMLElement) {
+  constructor(private readonly isPlaying: () => boolean, private readonly touchLayer: HTMLElement) {
     window.addEventListener("keydown", (event) => {
       const action = KEY_ACTIONS[event.code];
       // In menus the browser keeps its own keys: arrows for sliders, Space for buttons.
@@ -118,12 +121,23 @@ export class Controls {
     }
     const frame: InputFrame = {
       move: clampToRadius(move, 1),
-      snap: isHeld(Action.Snap) || isPadDown(PAD.a) || isPadDown(PAD.x),
+      snap: isHeld(Action.Snap) || isPadDown(PAD.a) || isPadDown(PAD.rightBumper),
       dash: isHeld(Action.Dash) || isPadDown(PAD.b),
       ultrathink: isHeld(Action.Ultrathink) || isPadDown(PAD.y),
     };
     this.latched.clear();
     return frame;
+  }
+
+  /** Shakes the gamepad, or the phone, where there is one. */
+  rumble(strength: number, milliseconds: number): void {
+    if (strength === 0) return;
+    void this.gamepad()?.vibrationActuator?.playEffect("dual-rumble", { duration: milliseconds, strongMagnitude: strength, weakMagnitude: strength * 0.5 });
+    if (this.isTouch) navigator.vibrate?.(milliseconds * strength);
+  }
+
+  get isTouch(): boolean {
+    return this.touchLayer.classList.contains("enabled");
   }
 
   /** Gamepad buttons pressed since the last call, for driving menus. */
@@ -134,6 +148,9 @@ export class Controls {
       step: Number(isNew(PAD.right) || isNew(PAD.down)) - Number(isNew(PAD.left) || isNew(PAD.up)),
       isConfirm: isNew(PAD.a),
       isPause: isNew(PAD.start),
+      isNextBuild: isNew(PAD.leftBumper),
+      isBuild: isNew(PAD.x),
+      isCallWave: isNew(PAD.view),
     };
     this.padWasDown = isDown;
     return menu;

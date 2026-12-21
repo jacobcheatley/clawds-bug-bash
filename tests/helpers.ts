@@ -1,6 +1,7 @@
 import { spawnBug } from "../src/sim/bugBehaviour";
 import { BugKind } from "../src/sim/bugs";
-import { createGame, startGame, step, WAVE_INTRO_SECONDS } from "../src/sim/game";
+import { callWaveEarly, createGame, startGame, step } from "../src/sim/game";
+import { ModelId } from "../src/sim/models";
 import { NO_PERKS } from "../src/sim/perks";
 import { defaultRun, NO_INPUT, type Bug, type GameState, type InputFrame } from "../src/sim/state";
 import { deriveStats, type UpgradeLevels } from "../src/sim/upgrades";
@@ -18,10 +19,12 @@ export function run(state: GameState, seconds: number, frame: InputFrame = NO_IN
 export function emptyBeach(levels: UpgradeLevels = {}): GameState {
   const state = createGame(defaultRun(42));
   startGame(state);
-  step(state, NO_INPUT, WAVE_INTRO_SECONDS + 0.01);
+  callWaveEarly(state);
   state.spawnQueue = [];
+  state.quest = null;
+  state.earlyStarts = 0;
   state.levels = levels;
-  state.stats = deriveStats(levels, NO_PERKS);
+  state.stats = deriveStats(levels, NO_PERKS, ModelId.Sonnet);
   state.clawd.pos = vec(5, 5);
   state.events = [];
   return state;
@@ -30,7 +33,7 @@ export function emptyBeach(levels: UpgradeLevels = {}): GameState {
 /** A beach whose wave cannot end during the test, because one bug is always still queued. */
 export function busyBeach(levels: UpgradeLevels = {}): GameState {
   const state = emptyBeach(levels);
-  state.spawnQueue = [BugKind.OffByOne];
+  state.spawnQueue = [{ kind: BugKind.OffByOne, angle: 0 }];
   state.spawnTimer = 1e6;
   return state;
 }

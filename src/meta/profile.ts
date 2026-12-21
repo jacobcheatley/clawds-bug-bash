@@ -1,5 +1,6 @@
 import { BugKind } from "../sim/bugs";
 import { Difficulty } from "../sim/difficulty";
+import { ModelId, MODELS } from "../sim/models";
 import { NO_PERKS, PerkId, PERKS, type PerkLevels } from "../sim/perks";
 import { AchievementId } from "./achievements";
 import { HatId, HATS } from "./hats";
@@ -17,7 +18,10 @@ export interface Settings {
   reduceFlashing: boolean;
   showDamageNumbers: boolean;
   festiveDecorations: boolean;
+  /** Snap whenever something is in reach, so the button need not be held. */
+  autoSnap: boolean;
   difficulty: Difficulty;
+  model: ModelId;
 }
 
 /** Everything remembered between runs. */
@@ -60,7 +64,9 @@ export function newProfile(today: Date): Profile {
       reduceFlashing: false,
       showDamageNumbers: true,
       festiveDecorations: isFestive,
+      autoSnap: false,
       difficulty: Difficulty.Normal,
+      model: ModelId.Haiku,
     },
   };
 }
@@ -92,10 +98,12 @@ export function parseProfile(text: string | null, today: Date): Profile {
   const settings = asObject(stored.settings);
   const perks = asObject(stored.perks);
   const squashed = asObject(stored.bugsSquashed);
+  const bestWave = asCount(stored.bestWave, 0);
+  const model = asMember(ModelId, settings.model, defaults.settings.model);
   return {
     shells: asCount(stored.shells, 0),
     bestScore: asCount(stored.bestScore, 0),
-    bestWave: asCount(stored.bestWave, 0),
+    bestWave,
     runs: asCount(stored.runs, 0),
     dailyDate: typeof stored.dailyDate === "string" ? stored.dailyDate : "",
     dailyBest: asCount(stored.dailyBest, 0),
@@ -114,7 +122,9 @@ export function parseProfile(text: string | null, today: Date): Profile {
       reduceFlashing: asBoolean(settings.reduceFlashing, defaults.settings.reduceFlashing),
       showDamageNumbers: asBoolean(settings.showDamageNumbers, defaults.settings.showDamageNumbers),
       festiveDecorations: asBoolean(settings.festiveDecorations, defaults.settings.festiveDecorations),
+      autoSnap: asBoolean(settings.autoSnap, defaults.settings.autoSnap),
       difficulty: asMember(Difficulty, settings.difficulty, defaults.settings.difficulty),
+      model: isModelUnlocked({ bestWave }, model) ? model : defaults.settings.model,
     },
   };
 }
@@ -155,6 +165,8 @@ export function wearHat(profile: Profile, id: HatId): boolean {
   profile.hat = id;
   return true;
 }
+
+export const isModelUnlocked = (profile: Pick<Profile, "bestWave">, id: ModelId): boolean => profile.bestWave >= MODELS[id].unlockWave;
 
 export const lifetimeBugs = (profile: Profile): number => Object.values(profile.bugsSquashed).reduce((sum, n) => sum + n, 0);
 

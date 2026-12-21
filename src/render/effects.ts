@@ -95,6 +95,13 @@ export class Effects {
     this.addFading(new THREE.Mesh(tube, flatMaterial(color, 1)), { x: 0, z: 0 }, 0.22, null);
   }
 
+  /** A straight streak for a shot that hits at once. */
+  tracer(from: Vec2, to: Vec2, color: number): void {
+    const [start, end] = [new THREE.Vector3(from.x, 1.35, from.z), new THREE.Vector3(to.x, 0.4, to.z)];
+    const tube = new THREE.TubeGeometry(new THREE.LineCurve3(start, end), 1, 0.06, 4);
+    this.addFading(new THREE.Mesh(tube, flatMaterial(color, 0.9)), { x: 0, z: 0 }, 0.12, null);
+  }
+
   private addFading(object: Fading["object"], pos: Vec2, duration: number, endRadius: number | null): void {
     object.position.set(pos.x, endRadius === null ? 0 : 0.08, pos.z);
     object.renderOrder = 1;

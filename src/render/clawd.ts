@@ -1,7 +1,21 @@
 import * as THREE from "three";
+import { ModelId } from "../sim/models";
 
 export const CLAWD_ORANGE = 0xd97757;
 const CLAWD_ORANGE_DARK = 0xb85c3e;
+
+interface ModelLook {
+  body: number;
+  dark: number;
+  scale: number;
+}
+export const MODEL_LOOKS: Record<ModelId, ModelLook> = {
+  [ModelId.Sonnet]: { body: CLAWD_ORANGE, dark: CLAWD_ORANGE_DARK, scale: 1 },
+  [ModelId.Haiku]: { body: 0xf2b45e, dark: 0xcf8a35, scale: 0.82 },
+  [ModelId.Opus]: { body: 0xb0527a, dark: 0x7d3355, scale: 1.18 },
+  [ModelId.Fable]: { body: 0x3f9c8f, dark: 0x27695f, scale: 1.1 },
+  [ModelId.Mythos]: { body: 0x5b4bb5, dark: 0x3a2f80, scale: 1.25 },
+};
 const EYE_BLACK = 0x1a1410;
 const HIP_HEIGHT = 0.52;
 
@@ -14,6 +28,7 @@ export interface ClawdRig {
   eyes: THREE.Mesh[];
   /** Hats attach here, on top of the head. */
   hatAnchor: THREE.Group;
+  wearModel(model: ModelId): void;
 }
 
 function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
@@ -75,7 +90,13 @@ export function buildClawd(): ClawdRig {
   hatAnchor.position.y = HIP_HEIGHT + 0.9;
   body.add(hatAnchor);
 
-  return { root, body, legs, claws, eyes, hatAnchor };
+  const wearModel = (model: ModelId) => {
+    const look = MODEL_LOOKS[model];
+    bodyMaterial.color.setHex(look.body);
+    darkMaterial.color.setHex(look.dark);
+    root.scale.setScalar(look.scale);
+  };
+  return { root, body, legs, claws, eyes, hatAnchor, wearModel };
 }
 
 export interface ClawdPose {
@@ -86,6 +107,7 @@ export interface ClawdPose {
   snapAmount: number;
   isDashing: boolean;
   isHappy: boolean;
+  isStunned?: boolean;
   /** Claws grow with the Bigger Claws upgrade; 1 is the starting size. */
   clawScale?: number;
 }
@@ -103,6 +125,8 @@ export function poseClawd(rig: ClawdRig, pose: ClawdPose): void {
   const hop = pose.isHappy ? Math.abs(Math.sin(time * 9)) * 0.35 : 0;
   rig.body.position.y = idleBob + scuttleBob + hop;
 
+  rig.body.rotation.z = pose.isStunned ? Math.sin(time * 14) * 0.16 : 0;
+
   const squash = 1 - snapAmount * 0.12 + (pose.isDashing ? -0.15 : 0);
   rig.body.scale.set(1 + (1 - squash) * 0.7, squash, 1);
 
@@ -117,6 +141,6 @@ export function poseClawd(rig: ClawdRig, pose: ClawdPose): void {
   });
 
   const blinkPhase = (time % 3.7) / 3.7;
-  const eyeScale = blinkPhase > 0.96 ? 0.15 : 1;
+  const eyeScale = blinkPhase > 0.96 || pose.isStunned ? 0.15 : 1;
   for (const eye of rig.eyes) eye.scale.y = eyeScale;
 }

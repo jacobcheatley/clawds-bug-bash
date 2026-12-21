@@ -5,6 +5,7 @@ export enum PerkId {
   LuckyShell = "lucky-shell",
   SecondOpinion = "second-opinion",
   Intern = "intern",
+  SeedFunding = "seed-funding",
 }
 
 export interface Perk {
@@ -23,6 +24,7 @@ export const PERKS: Record<PerkId, Perk> = {
   [PerkId.LuckyShell]: { title: "Lucky Shell", icon: "🍀", description: "power-ups drop more often", costs: [40, 90, 170] },
   [PerkId.SecondOpinion]: { title: "Second Opinion", icon: "🎲", description: "+1 upgrade reroll per run", costs: [50, 120, 220] },
   [PerkId.Intern]: { title: "Eager Intern", icon: "🧑‍💻", description: "start each run with a subagent", costs: [250] },
+  [PerkId.SeedFunding]: { title: "Seed Funding", icon: "🌱", description: "+4 tokens to build with at the start", costs: [40, 90, 170] },
 };
 
 export type PerkLevels = Record<PerkId, number>;
@@ -34,4 +36,5 @@ export const NO_PERKS: PerkLevels = {
   [PerkId.LuckyShell]: 0,
   [PerkId.SecondOpinion]: 0,
   [PerkId.Intern]: 0,
+  [PerkId.SeedFunding]: 0,
 };

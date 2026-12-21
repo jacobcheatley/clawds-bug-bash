@@ -1,26 +1,9 @@
 import { PerkId, type PerkLevels } from "./perks";
+import { MODELS, type ModelId } from "./models";
 import type { Rng } from "./rng";
+import { UpgradeId } from "./upgradeIds";
 
-export enum UpgradeId {
-  BiggerClaws = "bigger-claws",
-  QuickSnap = "quick-snap",
-  Scuttle = "scuttle",
-  DoubleSnip = "double-snip",
-  TokenMagnet = "token-magnet",
-  TidalDash = "tidal-dash",
-  Subagents = "subagents",
-  BubbleCannon = "bubble-cannon",
-  Firewall = "firewall",
-  Linter = "linter",
-  LongContext = "long-context",
-  AgentSwarm = "agent-swarm",
-  BubbleStorm = "bubble-storm",
-  GreatFirewall = "great-firewall",
-  Riptide = "riptide",
-  ChainOfThought = "chain-of-thought",
-  Patch = "patch",
-  FreshContext = "fresh-context",
-}
+export { UpgradeId };
 
 export interface Upgrade {
   id: UpgradeId;
@@ -46,6 +29,9 @@ export const UPGRADES: readonly Upgrade[] = [
   { id: UpgradeId.Firewall, icon: "🔥", title: "Firewall", description: "A burning ring guards the castle.", maxLevel: 3 },
   { id: UpgradeId.Linter, icon: "🔎", title: "Linter", description: "+12% chance to deal triple damage.", maxLevel: 3 },
   { id: UpgradeId.LongContext, icon: "🧠", title: "Long Context", description: "Ultrathink charges faster and hits wider.", maxLevel: 3 },
+  { id: UpgradeId.Revert, icon: "🪃", title: "Git Revert", description: "Throws a claw that cuts through bugs and comes back.", maxLevel: 3 },
+  { id: UpgradeId.DevOps, icon: "🛠️", title: "DevOps", description: "Towers work 20% faster and reach 8% further.", maxLevel: 3 },
+  { id: UpgradeId.Caching, icon: "🗃️", title: "Prompt Caching", description: "+20% chance for a token to count double when building.", maxLevel: 3 },
   {
     id: UpgradeId.AgentSwarm, icon: "🐝", title: "Agent Swarm", description: "Two more subagents, and all of them hit twice as hard.",
     maxLevel: 1, evolvesFrom: [UpgradeId.Subagents, UpgradeId.Scuttle],
@@ -65,6 +51,14 @@ export const UPGRADES: readonly Upgrade[] = [
   {
     id: UpgradeId.ChainOfThought, icon: "🔗", title: "Chain of Thought", description: "Critical hits arc to three nearby bugs.",
     maxLevel: 1, evolvesFrom: [UpgradeId.Linter, UpgradeId.DoubleSnip],
+  },
+  {
+    id: UpgradeId.Bisect, icon: "🪓", title: "Git Bisect", description: "Throws three claws at once, and each hits twice as hard.",
+    maxLevel: 1, evolvesFrom: [UpgradeId.Revert, UpgradeId.LongContext],
+  },
+  {
+    id: UpgradeId.Autoscaling, icon: "📈", title: "Autoscaling", description: "Towers fire at two bugs at once, and building costs a third less.",
+    maxLevel: 1, evolvesFrom: [UpgradeId.DevOps, UpgradeId.Caching],
   },
   { id: UpgradeId.Patch, icon: "🩹", title: "Hotfix", description: "Repair the sandcastle by 6 HP.", maxLevel: Infinity },
   { id: UpgradeId.FreshContext, icon: "📄", title: "Fresh Context", description: "Start the wave with a full context window.", maxLevel: Infinity },
@@ -98,26 +92,35 @@ export interface ClawdStats {
   /** Zero means no firewall. */
   firewallRadius: number;
   firewallDamage: number;
+  clawsPerThrow: number;
+  clawDamage: number;
+  clawCooldownSeconds: number;
+  towerSpeedMultiplier: number;
+  towerRangeMultiplier: number;
+  towerCostMultiplier: number;
+  towerTargets: number;
+  doubleTokenChance: number;
 }
 
 /** Stats are always derived from levels, so an upgrade can never be half-applied. */
-export function deriveStats(levels: UpgradeLevels, perks: PerkLevels): ClawdStats {
+export function deriveStats(levels: UpgradeLevels, perks: PerkLevels, modelId: ModelId): ClawdStats {
+  const model = MODELS[modelId];
   const level = (id: UpgradeId) => levels[id] ?? 0;
   const has = (id: UpgradeId) => level(id) > 0;
   const firewall = level(UpgradeId.Firewall);
   const bubble = level(UpgradeId.BubbleCannon);
   return {
-    moveSpeed: 5.5 * 1.12 ** level(UpgradeId.Scuttle) * (1 + 0.04 * perks[PerkId.LegDay]),
-    snapRadius: 1.7 * 1.18 ** level(UpgradeId.BiggerClaws) * (1 + 0.07 * perks[PerkId.LongPincers]),
-    snapDamage: 1 + level(UpgradeId.DoubleSnip),
-    snapCooldownSeconds: 0.45 * 0.8 ** level(UpgradeId.QuickSnap),
+    moveSpeed: 5.5 * 1.12 ** level(UpgradeId.Scuttle) * (1 + 0.04 * perks[PerkId.LegDay]) * model.moveSpeed,
+    snapRadius: 1.7 * 1.18 ** level(UpgradeId.BiggerClaws) * (1 + 0.07 * perks[PerkId.LongPincers]) * model.snapRadius,
+    snapDamage: 1 + model.bonusSnapDamage + level(UpgradeId.DoubleSnip),
+    snapCooldownSeconds: 0.45 * 0.8 ** level(UpgradeId.QuickSnap) * model.snapCooldown,
     critChance: 0.12 * level(UpgradeId.Linter),
     critChainTargets: has(UpgradeId.ChainOfThought) ? 3 : 0,
     dashCooldownSeconds: has(UpgradeId.Riptide) ? 0.8 : 1.6,
     dashDamage: 2 * level(UpgradeId.TidalDash) * (has(UpgradeId.Riptide) ? 2 : 1),
     dashReach: has(UpgradeId.Riptide) ? 1.5 : 0.3,
     magnetRadius: 1.4 + 1.5 * level(UpgradeId.TokenMagnet),
-    contextPerToken: 6 * (1 + 0.25 * level(UpgradeId.LongContext)),
+    contextPerToken: 3.5 * (1 + 0.25 * level(UpgradeId.LongContext)),
     ultrathinkRadius: 7 + 1.5 * level(UpgradeId.LongContext),
     subagentCount: level(UpgradeId.Subagents) + (has(UpgradeId.AgentSwarm) ? 2 : 0),
     subagentDamage: has(UpgradeId.AgentSwarm) ? 2 : 1,
@@ -126,6 +129,14 @@ export function deriveStats(levels: UpgradeLevels, perks: PerkLevels): ClawdStat
     bubbleSplashRadius: has(UpgradeId.BubbleStorm) ? 1.8 : 0,
     firewallRadius: firewall === 0 ? 0 : 2.8 + 0.35 * firewall + (has(UpgradeId.GreatFirewall) ? 1.6 : 0),
     firewallDamage: firewall === 0 ? 0 : Math.ceil(firewall / 2) * (has(UpgradeId.GreatFirewall) ? 2 : 1),
+    clawsPerThrow: has(UpgradeId.Bisect) ? 3 : Math.min(1, level(UpgradeId.Revert)),
+    clawDamage: level(UpgradeId.Revert) * (has(UpgradeId.Bisect) ? 2 : 1),
+    clawCooldownSeconds: 2.6 - 0.3 * level(UpgradeId.Revert),
+    towerSpeedMultiplier: 1 + 0.2 * level(UpgradeId.DevOps),
+    towerRangeMultiplier: 1 + 0.08 * level(UpgradeId.DevOps),
+    towerCostMultiplier: has(UpgradeId.Autoscaling) ? 2 / 3 : 1,
+    towerTargets: has(UpgradeId.Autoscaling) ? 2 : 1,
+    doubleTokenChance: 0.2 * level(UpgradeId.Caching),
   };
 }
 
@@ -141,6 +152,25 @@ function isOfferable(upgrade: Upgrade, levels: UpgradeLevels, castle: CastleHeal
   return (upgrade.evolvesFrom ?? []).every((id) => (levels[id] ?? 0) >= EVOLUTION_INGREDIENT_LEVEL);
 }
 
+/** The evolution this upgrade works toward, for hinting on cards. */
+export function evolutionUsing(id: UpgradeId): Upgrade | undefined {
+  return UPGRADES.find((u) => u.evolvesFrom?.includes(id));
+}
+
+const FAVOURED_WEIGHT = 2;
+
+/** Cards that continue the current build turn up more often, so evolutions stay reachable in a wide pool. */
+function offerWeight(upgrade: Upgrade, levels: UpgradeLevels): number {
+  const related = [upgrade.id, ...(evolutionUsing(upgrade.id)?.evolvesFrom ?? [])];
+  return related.some((id) => (levels[id] ?? 0) > 0) ? FAVOURED_WEIGHT : 1;
+}
+
+function takeWeighted(pool: Upgrade[], levels: UpgradeLevels, rng: Rng): Upgrade {
+  let roll = rng.next() * pool.reduce((sum, u) => sum + offerWeight(u, levels), 0);
+  const index = pool.findIndex((u) => (roll -= offerWeight(u, levels)) < 0);
+  return pool.splice(Math.max(0, index), 1)[0];
+}
+
 /** Ready evolutions are always offered first; Fresh Context fills any slot nothing else can. */
 export function offerUpgrades(levels: UpgradeLevels, castle: CastleHealth, rng: Rng, count = 3): Upgrade[] {
   const available = UPGRADES.filter((u) => isOfferable(u, levels, castle));
@@ -148,13 +178,16 @@ export function offerUpgrades(levels: UpgradeLevels, castle: CastleHealth, rng: 
   const others = available.filter((u) => !u.evolvesFrom);
   const offered: Upgrade[] = [];
   for (const pool of [evolutions, others]) {
-    while (offered.length < count && pool.length > 0) offered.push(pool.splice(rng.int(pool.length), 1)[0]);
+    while (offered.length < count && pool.length > 0) offered.push(takeWeighted(pool, levels, rng));
   }
   if (offered.length < count) offered.push(upgradeById(UpgradeId.FreshContext));
   return offered;
 }
 
-/** The evolution this upgrade works toward, for hinting on cards. */
-export function evolutionUsing(id: UpgradeId): Upgrade | undefined {
-  return UPGRADES.find((u) => u.evolvesFrom?.includes(id));
+/** What a chest holds: a ready evolution, else a level of something owned, else something new. */
+export function chestUpgrade(levels: UpgradeLevels, rng: Rng): Upgrade | undefined {
+  const available = UPGRADES.filter((u) => u.maxLevel !== Infinity && isOfferable(u, levels, { hp: 1, maxHp: 1 }));
+  const pools = [available.filter((u) => u.evolvesFrom), available.filter((u) => (levels[u.id] ?? 0) > 0), available];
+  const pool = pools.find((p) => p.length > 0);
+  return pool && rng.pick(pool);
 }

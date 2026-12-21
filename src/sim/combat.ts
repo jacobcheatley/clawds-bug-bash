@@ -2,7 +2,8 @@ import { BUG_SPECS, BugKind } from "./bugs";
 import { spawnBug } from "./bugBehaviour";
 import { DIFFICULTIES } from "./difficulty";
 import { maybeDropPowerUp } from "./pickups";
-import type { Bug, GameState } from "./state";
+import type { Bug, DamageSource, GameState } from "./state";
+import { exposureAt } from "./towers";
 import { distance, vec } from "./vec";
 import { MutatorId } from "./waves";
 
@@ -22,10 +23,10 @@ export function isTargetable(bug: Bug): boolean {
 }
 
 /** Applies damage, rolling for a critical hit. Dead bugs stay in the list until removeDeadBugs. */
-export function damageBug(state: GameState, bug: Bug, damage: number): void {
-  const isCrit = state.rng.next() < state.stats.critChance;
+export function damageBug(state: GameState, bug: Bug, damage: number, source: DamageSource): void {
+  const isCrit = state.rng.next() < state.stats.critChance + exposureAt(state, bug.pos);
   const dealt = isCrit ? damage * CRIT_MULTIPLIER : damage;
-  applyDamage(state, bug, dealt, isCrit);
+  applyDamage(state, bug, dealt, isCrit, source);
   if (!isCrit || state.stats.critChainTargets === 0) return;
   const nearby = state.bugs
     .filter((b) => b !== bug && isTargetable(b) && distance(b.pos, bug.pos) < CHAIN_RANGE)
@@ -33,12 +34,13 @@ export function damageBug(state: GameState, bug: Bug, damage: number): void {
     .slice(0, state.stats.critChainTargets);
   for (const target of nearby) {
     state.events.push({ type: "chain", from: { ...bug.pos }, to: { ...target.pos } });
-    applyDamage(state, target, dealt, false);
+    applyDamage(state, target, dealt, false, source);
   }
 }
 
-function applyDamage(state: GameState, bug: Bug, damage: number, isCrit: boolean): void {
+function applyDamage(state: GameState, bug: Bug, damage: number, isCrit: boolean, source: DamageSource): void {
   if (bug.hp <= 0) return;
+  state.damageBySource[source] = (state.damageBySource[source] ?? 0) + Math.min(bug.hp, damage);
   bug.hp -= damage;
   bug.hitFlash = 0.15;
   state.events.push({ type: "bug-hit", pos: { ...bug.pos }, damage, isCrit });
@@ -55,6 +57,7 @@ function rewardKill(state: GameState, bug: Bug): void {
   state.score += points;
   state.bugsSquashed += 1;
   if (spec.isBoss) state.bossesSquashed += 1;
+  if (bug.isBounty) state.squashedBountyId = bug.id;
   state.events.push({ type: "bug-killed", kind: bug.kind, pos: { ...bug.pos }, points });
 
   const isTreasure = spec.isBoss || bug.kind === BugKind.Feature;
