@@ -4,6 +4,42 @@ A 3D browser game built with Three.js, TypeScript and Vite. Clawd the crab defen
 sandcastle from code bugs crawling out of the sea: part survivors-like, part tower defence. Every
 model, sound and note of music is generated in code; there are no asset files.
 
+This is an unofficial fan project. It is not made, endorsed or supported by Anthropic. Claude, Clawd
+and the model names belong to Anthropic.
+
+## How it came about
+
+In December 2026, Jacob Cheatley had some spare Claude usage over the holidays, and asked Claude to
+make whatever game it wanted. This is the prompt that started it, in Claude Code:
+
+> I have extra holiday usage which I probably won't be able to use all of - treat yourself Claude. You
+> have two hours (plus a little extra for clean up) to make a browser game of a design of your choice,
+> in whatever language you like. The only request I have is that clawd, the cute little Claude crab
+> mascot, is involved. 3d would be fun. Don't ask me to make design decisions, or okay anything - don't
+> let me block you - unit test / review / test in chrome yourself. Use git, it'll make your life easier
+> :) GO and have fun
+
+Claude chose the design and wrote the code, starting on Opus 5.5 and moving to Opus 5.6 before
+version 1 was finished. When it stopped early, this led to version 2:
+
+> You have so much more time to polish and develop this, I said you had 2 hours! Don't give up and just
+> end here. This can be the first version, now go wild and be creative. Make the game evolve. Upgrades.
+> Polish. Settings. All kinds of things, stuff I haven't even thought of. This is yours to make as a
+> treat
+
+A new session was then asked for version 3:
+
+> Pick up this game with a critical eye, review and update it to be a v3 - research game design, UX,
+> sound and music, polish, interesting extra content ideas, side quests, survivors-like and tower
+> defense games
+
+And finally for the trailer:
+
+> Make a motion graphic video trailer for this game, 90 seconds, renderable end to end with code so it
+> can be tweaked
+
+The tags `v1` and `v2` mark the first two versions.
+
 ## Run
 
     npm install
@@ -78,3 +114,7 @@ After changing anything the shots share, such as the graphics or the game, film 
   and rendered.
 
 Progress is stored in the browser's local storage. `window.clawdGame.state()` exposes the live run.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE).
