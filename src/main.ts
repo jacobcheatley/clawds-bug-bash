@@ -4,11 +4,13 @@ import { KeyboardInput } from "./input";
 import { BugViews } from "./render/bugs";
 import { buildClawd, poseClawd } from "./render/clawd";
 import { Effects } from "./render/effects";
+import { OffscreenIndicators } from "./render/offscreen";
 import { TokenViews } from "./render/tokens";
 import { buildWorld } from "./render/world";
 import { BugKind } from "./sim/bugs";
 import {
   CASTLE_MAX_HP,
+  ISLAND_RADIUS,
   chooseUpgrade,
   comboMultiplier,
   CONTEXT_MAX,
@@ -63,15 +65,20 @@ reachRing.rotation.x = -Math.PI / 2;
 reachRing.position.y = 0.03;
 scene.add(reachRing);
 
-const bugViews = new BugViews(scene);
+const bugViews = new BugViews(scene, (bug) => {
+  const isFromSea = Math.hypot(bug.pos.x, bug.pos.z) > ISLAND_RADIUS + 1;
+  if (isFromSea) effects.burst(bug.pos, 0xd8f4ff, 10, 3, 0);
+});
 const tokenViews = new TokenViews(scene);
 const effects = new Effects(scene, $("float-layer"));
 const sfx = new Sfx();
+const offscreen = new OffscreenIndicators($("float-layer"));
 
 let state: GameState = createGame(Date.now());
 let snapAmount = 0;
 let celebrateTime = 0;
 let shownPhase: Phase | null = null;
+let isPaused = false;
 const seenKinds = new Set<BugKind>();
 let toastTimeout = 0;
 let bannerTimeout = 0;
@@ -79,6 +86,7 @@ let bannerTimeout = 0;
 const input = new KeyboardInput(window, (event) => {
   sfx.unlock();
   if (event.code === "KeyM") toggleMute();
+  if (event.code === "KeyP" || event.code === "Escape") setPaused(!isPaused);
   if (event.code === "Enter" || event.code === "NumpadEnter") {
     if (state.phase === Phase.Title) beginRun();
     else if (state.phase === Phase.GameOver) restart();
@@ -98,6 +106,13 @@ $("restart-button").addEventListener("click", () => {
   restart();
 });
 $("mute").addEventListener("click", toggleMute);
+
+function setPaused(paused: boolean): void {
+  const isPausable = state.phase === Phase.Playing || state.phase === Phase.WaveIntro;
+  isPaused = paused && isPausable;
+  $("paused").classList.toggle("hidden", !isPaused);
+}
+window.addEventListener("blur", () => setPaused(true));
 
 function toggleMute(): void {
   sfx.muted = !sfx.muted;
@@ -312,7 +327,7 @@ function frame(now: number): void {
   const time = now / 1000;
   const frameInput = input.read();
 
-  accumulator += frameDt;
+  accumulator += isPaused ? 0 : frameDt;
   while (accumulator >= SIM_DT) {
     step(state, frameInput, SIM_DT);
     accumulator -= SIM_DT;
@@ -328,6 +343,8 @@ function frame(now: number): void {
   world.update(time, state.castleHp, state.clawd.pos);
   const shake = effects.update(frameDt, camera, { width: window.innerWidth, height: window.innerHeight });
   updateCamera(time, shake);
+  camera.updateMatrixWorld();
+  offscreen.update(state.bugs, camera, window.innerWidth, window.innerHeight, (bug) => `#${KILL_COLORS[bug.kind].toString(16).padStart(6, "0")}`);
   renderScreens();
   if (state.phase !== Phase.Title) renderHud();
   renderer.render(scene, camera);

@@ -28,6 +28,25 @@ interface BugVisual {
 
 const legGeometry = new THREE.BoxGeometry(0.05, 0.05, 0.34).translate(0, 0, 0.17);
 
+function buildQuestionMark(): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = "900 56px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = "#2b1d17";
+  ctx.strokeText("?", 32, 36);
+  ctx.fillStyle = "#e9d4ff";
+  ctx.fillText("?", 32, 36);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
+  sprite.scale.setScalar(0.45);
+  return sprite;
+}
+
 function buildBug(kind: BugKind): BugVisual {
   const look = LOOKS[kind];
   const group = new THREE.Group();
@@ -89,6 +108,12 @@ function buildBug(kind: BugKind): BugVisual {
       }
     }
   }
+  if (kind === BugKind.Heisenbug) {
+    const marker = buildQuestionMark();
+    marker.position.set(0, 1.1, 0);
+    marker.name = "marker";
+    group.add(marker);
+  }
   group.scale.setScalar(look.scale);
   return { group, legs, wings, materials, baseColors: materials.map((m) => m.color.clone()) };
 }
@@ -98,7 +123,10 @@ const HIT_FLASH = new THREE.Color(0xffffff);
 export class BugViews {
   private readonly views = new Map<number, BugVisual>();
 
-  constructor(private readonly scene: THREE.Scene) {}
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly onAppear: (bug: Bug) => void,
+  ) {}
 
   sync(bugs: readonly Bug[], time: number): void {
     const alive = new Set<number>();
@@ -109,6 +137,7 @@ export class BugViews {
         view = buildBug(bug.kind);
         this.views.set(bug.id, view);
         this.scene.add(view.group);
+        this.onAppear(bug);
       }
       this.pose(view, bug, time);
     }
@@ -137,6 +166,9 @@ export class BugViews {
       const squish = 1 + Math.sin(bug.age * 7) * 0.12;
       view.group.children[0].scale.set(squish, 2 - squish, squish);
     }
+
+    const marker = group.getObjectByName("marker");
+    if (marker) marker.position.y = 1.1 + Math.sin(time * 3) * 0.08;
 
     const flash = bug.hitFlash > 0;
     view.materials.forEach((material, i) => {

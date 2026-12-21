@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Token } from "../sim/game";
+import { TOKEN_LIFETIME_SECONDS, type Token } from "../sim/game";
 
 const tokenGeometry = new THREE.OctahedronGeometry(0.2, 0);
 const tokenMaterial = new THREE.MeshStandardMaterial({ color: 0xffc27a, emissive: 0xd97757, emissiveIntensity: 0.6, flatShading: true });
@@ -23,7 +23,7 @@ export class TokenViews {
       const popIn = Math.min(1, token.age * 5);
       mesh.position.set(token.pos.x, 0.45 + Math.sin(time * 4 + token.id) * 0.12, token.pos.z);
       mesh.rotation.y = time * 3 + token.id;
-      const isExpiring = token.age > 9 && Math.sin(token.age * 25) > 0;
+      const isExpiring = token.age > TOKEN_LIFETIME_SECONDS - 3 && Math.sin(token.age * 25) > 0;
       mesh.visible = !isExpiring;
       mesh.scale.setScalar(popIn);
     }
