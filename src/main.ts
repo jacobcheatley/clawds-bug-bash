@@ -50,7 +50,7 @@ const canvas = $<HTMLCanvasElement>("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
@@ -105,7 +105,11 @@ $("restart-button").addEventListener("click", () => {
   sfx.unlock();
   restart();
 });
-$("mute").addEventListener("click", toggleMute);
+$("mute").addEventListener("click", () => {
+  toggleMute();
+  $("mute").blur();
+});
+document.addEventListener("visibilitychange", () => (document.hidden ? sfx.suspend() : sfx.resume()));
 
 function setPaused(paused: boolean): void {
   const isPausable = state.phase === Phase.Playing || state.phase === Phase.WaveIntro;
@@ -120,10 +124,13 @@ function toggleMute(): void {
 }
 
 function beginRun(): void {
+  // Enter on a focused start button arrives as both a keydown and a click.
+  if (state.phase !== Phase.Title) return;
   startGame(state);
 }
 
 function restart(): void {
+  if (state.phase !== Phase.GameOver) return;
   state = createGame(Date.now());
   seenKinds.clear();
   startGame(state);
@@ -281,7 +288,7 @@ function updateCamera(time: number, shake: THREE.Vector3): void {
     const focusX = state.clawd.pos.x * 0.55;
     const focusZ = state.clawd.pos.z * 0.55;
     cameraTarget.lerp(new THREE.Vector3(focusX, 0, focusZ - 0.5), 0.08);
-    cameraPosition.lerp(new THREE.Vector3(focusX, 14, focusZ + 11), 0.06);
+    cameraPosition.lerp(new THREE.Vector3(focusX, 13, focusZ + 13), 0.06);
   }
   camera.position.copy(cameraPosition).add(shake);
   camera.lookAt(cameraTarget);

@@ -118,6 +118,18 @@ function buildBug(kind: BugKind): BugVisual {
   return { group, legs, wings, materials, baseColors: materials.map((m) => m.color.clone()) };
 }
 
+function disposeBug(view: BugVisual): void {
+  view.group.traverse((object) => {
+    if (object instanceof THREE.Sprite) {
+      object.material.map?.dispose();
+      object.material.dispose();
+    } else if (object instanceof THREE.Mesh) {
+      if (object.geometry !== legGeometry) object.geometry.dispose();
+      object.material.dispose();
+    }
+  });
+}
+
 const HIT_FLASH = new THREE.Color(0xffffff);
 
 export class BugViews {
@@ -144,6 +156,7 @@ export class BugViews {
     for (const [id, view] of this.views) {
       if (alive.has(id)) continue;
       this.scene.remove(view.group);
+      disposeBug(view);
       this.views.delete(id);
     }
   }

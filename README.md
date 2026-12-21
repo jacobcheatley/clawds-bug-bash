@@ -24,12 +24,7 @@ P/Esc pause, M mute, 1/2/3 pick an upgrade.
 - `src/audio.ts`: WebAudio synth for sound effects and the background music loop.
 - `window.clawdGame.state()` exposes the live state for poking at from devtools.
 
-## Status and next steps
+## Ideas
 
-Done and verified in Chrome: title, waves, upgrades, game over, combos, tokens, ultrathink,
-Heisenbug boss, off-screen indicators, palm fading.
-
-Written but not yet checked in the browser: pause screen (P/Esc, auto-pause on blur),
-spawn splashes, Heisenbug "?" marker, background music.
-
-Ideas not started: touch controls, code review pass, production build check.
+- Touch controls: the game is keyboard only.
+- Rocks and palms are decoration; Clawd and the bugs walk through them.

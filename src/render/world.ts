@@ -99,7 +99,7 @@ function buildOcean(): { mesh: THREE.Mesh; update(time: number): void } {
   const geometry = new THREE.PlaneGeometry(200, 200, 90, 90);
   geometry.rotateX(-Math.PI / 2);
   const material = new THREE.MeshStandardMaterial({
-    color: WATER, roughness: 0.25, metalness: 0.1, flatShading: true, transparent: true, opacity: 0.92,
+    color: WATER, roughness: 0.25, metalness: 0.1, flatShading: true,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.y = -0.45;

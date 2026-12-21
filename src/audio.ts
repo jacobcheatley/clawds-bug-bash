@@ -34,6 +34,15 @@ export class Sfx {
     window.setInterval(() => this.scheduleMusic(), 50);
   }
 
+  /** Stops the audio clock, so a throttled background tab cannot pile up overdue notes. */
+  suspend(): void {
+    void this.ctx?.suspend();
+  }
+
+  resume(): void {
+    void this.ctx?.resume();
+  }
+
   private scheduleMusic(): void {
     const ctx = this.ctx!;
     while (this.nextBeatTime < ctx.currentTime + 0.2) {

@@ -3,6 +3,7 @@ import * as THREE from "three";
 export const CLAWD_ORANGE = 0xd97757;
 const CLAWD_ORANGE_DARK = 0xb85c3e;
 const EYE_BLACK = 0x1a1410;
+const HIP_HEIGHT = 0.52;
 
 export interface ClawdRig {
   root: THREE.Group;
@@ -32,13 +33,13 @@ export function buildClawd(): ClawdRig {
   root.add(body);
 
   const torso = box(1.6, 0.95, 1.0, bodyMaterial);
-  torso.position.y = 0.75;
+  torso.position.y = HIP_HEIGHT + 0.43;
   body.add(torso);
 
   const eyes: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
     const eye = box(0.16, 0.34, 0.06, eyeMaterial);
-    eye.position.set(side * 0.34, 0.86, 0.51);
+    eye.position.set(side * 0.34, HIP_HEIGHT + 0.56, 0.51);
     body.add(eye);
     eyes.push(eye);
   }
@@ -46,7 +47,7 @@ export function buildClawd(): ClawdRig {
   const claws: ClawdRig["claws"] = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
-    arm.position.set(side * 0.8, 0.72, 0.05);
+    arm.position.set(side * 0.8, HIP_HEIGHT + 0.4, 0.05);
     const nub = box(0.34, 0.3, 0.36, bodyMaterial);
     nub.position.x = side * 0.17;
     arm.add(nub);
@@ -62,9 +63,9 @@ export function buildClawd(): ClawdRig {
   const legs: THREE.Mesh[] = [];
   const legXs = [-0.6, -0.22, 0.22, 0.6];
   for (const x of legXs) {
-    const leg = box(0.16, 0.36, 0.22, bodyMaterial);
-    leg.geometry.translate(0, -0.18, 0);
-    leg.position.set(x, 0.32, 0);
+    const leg = box(0.18, HIP_HEIGHT, 0.24, darkMaterial);
+    leg.geometry.translate(0, -HIP_HEIGHT / 2, 0);
+    leg.position.set(x, HIP_HEIGHT, 0.3);
     body.add(leg);
     legs.push(leg);
   }
@@ -87,7 +88,7 @@ export function poseClawd(rig: ClawdRig, pose: ClawdPose): void {
   const scuttle = time * 22;
   rig.legs.forEach((leg, i) => {
     leg.rotation.x = Math.sin(scuttle + i * Math.PI * 0.5) * 0.6 * moveAmount;
-    leg.position.y = 0.32 + Math.max(0, Math.sin(scuttle + i * Math.PI * 0.5)) * 0.08 * moveAmount;
+    leg.position.y = HIP_HEIGHT + Math.max(0, Math.sin(scuttle + i * Math.PI * 0.5)) * 0.08 * moveAmount;
   });
 
   const idleBob = Math.sin(time * 3) * 0.03;
