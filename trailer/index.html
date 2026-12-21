@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="data:," />
+    <title>Clawd's Bug Bash: trailer</title>
+    <link rel="stylesheet" href="../src/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div id="float-layer"></div>
+    <div id="graphics"></div>
+    <div id="player" hidden>
+      <button id="play" disabled>Loading sound</button>
+      <input id="scrub" type="range" min="0" value="0" />
+      <output id="position"></output>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -45,6 +45,25 @@ Reaching further unlocks stronger Clawds: Haiku, Sonnet, Opus, Fable, then Mytho
   the same for everyone.
 - Effects are tuned to the chord the music is playing.
 
+## The trailer
+
+`npm run trailer` films the 90 second trailer to `trailer/out/trailer.mp4`. It needs Chrome and ffmpeg.
+The footage is the real game, played by scripts; the music and effects come from the game's own synth.
+
+To change it, run `npm run dev` and open `/trailer/`. Space plays, the arrow keys step a frame (half a
+second with Shift), and `?t=30` starts at 30 seconds. The bar shows which shot is on screen and the beat
+within it, which are the names and numbers used in `trailer/storyboard.ts`: every shot, word, camera
+move and bar of music is listed there.
+
+```sh
+npm run trailer -- --size 1280x720 --fps 30 --out trailer/out/draft.mp4   # quick draft
+npm run trailer -- --shots title,end      # film these again, reuse the rest
+npm run trailer -- --stills 15,30,72.5    # pictures of these seconds, in trailer/out/stills
+npm run trailer:compress                  # a smaller copy to share, trailer/out/trailer-small.mp4
+```
+
+After changing anything the shots share, such as the graphics or the game, film all of them again.
+
 ## Layout
 
 - `src/sim/`: the whole game as a deterministic simulation. No DOM, no Three.js.
@@ -55,5 +74,7 @@ Reaching further unlocks stronger Clawds: Haiku, Sonnet, Opus, Fable, then Mytho
   the action, `sound.ts` has the effects.
 - `src/feedback.ts`: what each game event looks and sounds like.
 - `src/main.ts`: the loop, menus and saving.
+- `trailer/`: the trailer. `storyboard.ts` is the edit; the rest is how it is staged, drawn, scored
+  and rendered.
 
 Progress is stored in the browser's local storage. `window.clawdGame.state()` exposes the live run.
