@@ -1,0 +1,113 @@
+import * as THREE from "three";
+
+export const CLAWD_ORANGE = 0xd97757;
+const CLAWD_ORANGE_DARK = 0xb85c3e;
+const EYE_BLACK = 0x1a1410;
+
+export interface ClawdRig {
+  root: THREE.Group;
+  /** Bobs and squashes; child of root so root can be positioned by the sim. */
+  body: THREE.Group;
+  legs: THREE.Mesh[];
+  claws: Array<{ arm: THREE.Group; upperPincer: THREE.Mesh; lowerPincer: THREE.Mesh }>;
+  eyes: THREE.Mesh[];
+  bodyMaterial: THREE.MeshStandardMaterial;
+}
+
+function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Clawd is built from boxes to keep the pixel-mascot look; front faces +z. */
+export function buildClawd(): ClawdRig {
+  const bodyMaterial = new THREE.MeshStandardMaterial({ color: CLAWD_ORANGE, roughness: 0.65, flatShading: true });
+  const darkMaterial = new THREE.MeshStandardMaterial({ color: CLAWD_ORANGE_DARK, roughness: 0.7, flatShading: true });
+  const eyeMaterial = new THREE.MeshStandardMaterial({ color: EYE_BLACK, roughness: 0.3 });
+
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const torso = box(1.6, 0.95, 1.0, bodyMaterial);
+  torso.position.y = 0.75;
+  body.add(torso);
+
+  const eyes: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const eye = box(0.16, 0.34, 0.06, eyeMaterial);
+    eye.position.set(side * 0.34, 0.86, 0.51);
+    body.add(eye);
+    eyes.push(eye);
+  }
+
+  const claws: ClawdRig["claws"] = [];
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.8, 0.72, 0.05);
+    const nub = box(0.34, 0.3, 0.36, bodyMaterial);
+    nub.position.x = side * 0.17;
+    arm.add(nub);
+    const upperPincer = box(0.32, 0.12, 0.3, darkMaterial);
+    upperPincer.position.set(side * 0.46, 0.1, 0);
+    const lowerPincer = box(0.32, 0.12, 0.3, darkMaterial);
+    lowerPincer.position.set(side * 0.46, -0.1, 0);
+    arm.add(upperPincer, lowerPincer);
+    body.add(arm);
+    claws.push({ arm, upperPincer, lowerPincer });
+  }
+
+  const legs: THREE.Mesh[] = [];
+  const legXs = [-0.6, -0.22, 0.22, 0.6];
+  for (const x of legXs) {
+    const leg = box(0.16, 0.36, 0.22, bodyMaterial);
+    leg.geometry.translate(0, -0.18, 0);
+    leg.position.set(x, 0.32, 0);
+    body.add(leg);
+    legs.push(leg);
+  }
+
+  return { root, body, legs, claws, eyes, bodyMaterial };
+}
+
+export interface ClawdPose {
+  time: number;
+  /** 0 when still, 1 at full scuttle speed. */
+  moveAmount: number;
+  /** 1 at the instant of a snap, decaying to 0. */
+  snapAmount: number;
+  isDashing: boolean;
+  isHappy: boolean;
+}
+
+export function poseClawd(rig: ClawdRig, pose: ClawdPose): void {
+  const { time, moveAmount, snapAmount } = pose;
+  const scuttle = time * 22;
+  rig.legs.forEach((leg, i) => {
+    leg.rotation.x = Math.sin(scuttle + i * Math.PI * 0.5) * 0.6 * moveAmount;
+    leg.position.y = 0.32 + Math.max(0, Math.sin(scuttle + i * Math.PI * 0.5)) * 0.08 * moveAmount;
+  });
+
+  const idleBob = Math.sin(time * 3) * 0.03;
+  const scuttleBob = Math.abs(Math.sin(scuttle)) * 0.07 * moveAmount;
+  const hop = pose.isHappy ? Math.abs(Math.sin(time * 9)) * 0.35 : 0;
+  rig.body.position.y = idleBob + scuttleBob + hop;
+
+  const squash = 1 - snapAmount * 0.12 + (pose.isDashing ? -0.15 : 0);
+  rig.body.scale.set(1 + (1 - squash) * 0.7, squash, 1);
+
+  rig.claws.forEach(({ arm, upperPincer, lowerPincer }, i) => {
+    const side = i === 0 ? -1 : 1;
+    const wave = Math.sin(time * 2.5 + i) * 0.12;
+    arm.rotation.z = side * (0.2 + snapAmount * 0.9 + wave);
+    const open = 0.35 * (1 - snapAmount) + Math.max(0, Math.sin(time * 4 + i * 2)) * 0.1;
+    upperPincer.rotation.z = side * open;
+    lowerPincer.rotation.z = -side * open;
+  });
+
+  const blinkPhase = (time % 3.7) / 3.7;
+  const eyeScale = blinkPhase > 0.96 ? 0.15 : 1;
+  for (const eye of rig.eyes) eye.scale.y = eyeScale;
+}
