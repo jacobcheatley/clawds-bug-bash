@@ -12,7 +12,8 @@ export interface ClawdRig {
   legs: THREE.Mesh[];
   claws: Array<{ arm: THREE.Group; upperPincer: THREE.Mesh; lowerPincer: THREE.Mesh }>;
   eyes: THREE.Mesh[];
-  bodyMaterial: THREE.MeshStandardMaterial;
+  /** Hats attach here, on top of the head. */
+  hatAnchor: THREE.Group;
 }
 
 function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
@@ -70,7 +71,11 @@ export function buildClawd(): ClawdRig {
     legs.push(leg);
   }
 
-  return { root, body, legs, claws, eyes, bodyMaterial };
+  const hatAnchor = new THREE.Group();
+  hatAnchor.position.y = HIP_HEIGHT + 0.9;
+  body.add(hatAnchor);
+
+  return { root, body, legs, claws, eyes, hatAnchor };
 }
 
 export interface ClawdPose {
@@ -81,6 +86,8 @@ export interface ClawdPose {
   snapAmount: number;
   isDashing: boolean;
   isHappy: boolean;
+  /** Claws grow with the Bigger Claws upgrade; 1 is the starting size. */
+  clawScale?: number;
 }
 
 export function poseClawd(rig: ClawdRig, pose: ClawdPose): void {
@@ -101,6 +108,7 @@ export function poseClawd(rig: ClawdRig, pose: ClawdPose): void {
 
   rig.claws.forEach(({ arm, upperPincer, lowerPincer }, i) => {
     const side = i === 0 ? -1 : 1;
+    arm.scale.setScalar((pose.clawScale ?? 1) * (1 + snapAmount * 0.35));
     const wave = Math.sin(time * 2.5 + i) * 0.12;
     arm.rotation.z = side * (0.2 + snapAmount * 0.9 + wave);
     const open = 0.35 * (1 - snapAmount) + Math.max(0, Math.sin(time * 4 + i * 2)) * 0.1;

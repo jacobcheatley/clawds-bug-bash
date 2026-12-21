@@ -2,69 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Clawd's Bug Bash</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
     <canvas id="scene"></canvas>
+    <div id="vignette"></div>
     <div id="float-layer"></div>
-    <div id="hud" class="hidden">
-      <div class="hud-left">
-        <div class="score" id="score">0</div>
-        <div class="combo" id="combo"></div>
-      </div>
-      <div class="hud-center">
-        <div class="wave" id="wave">Wave 1</div>
-        <div class="bugs-left" id="bugs-left"></div>
-      </div>
-      <div class="hud-right">
-        <div class="label">main branch</div>
-        <div class="bar castle-bar"><div id="castle-fill"></div></div>
-      </div>
-      <div class="hud-bottom">
-        <div class="label">context window <span id="ultrathink-ready">[Q] ULTRATHINK READY</span></div>
-        <div class="bar context-bar"><div id="context-fill"></div></div>
-      </div>
+    <div id="hud" class="hidden"></div>
+    <div id="touch-controls">
+      <div class="touch-stick"><i></i></div>
+      <button class="touch-think" tabindex="-1">🧠</button>
+      <button class="touch-dash" tabindex="-1">💨</button>
+      <button class="touch-snap" tabindex="-1">🦀</button>
     </div>
-    <div id="toast" class="toast"></div>
-    <div id="banner" class="banner"></div>
-
-    <div id="title" class="screen">
-      <h1>Clawd's <span>Bug Bash</span></h1>
-      <p class="tagline">Bugs are crawling out of the sea toward <code>main</code>. Only one crab can stop them.</p>
-      <div class="controls">
-        <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> scuttle</div>
-        <div><kbd>Space</kbd> snap claws</div>
-        <div><kbd>Shift</kbd> dash</div>
-        <div><kbd>Q</kbd> ultrathink (full context)</div>
-        <div><kbd>P</kbd> pause</div>
-        <div><kbd>M</kbd> mute</div>
-      </div>
-      <p class="hint">Squash bugs, grab the tokens they drop, and don't let them reach the sandcastle.</p>
-      <button id="start-button">Press Enter to start</button>
-      <div class="best" id="title-best"></div>
-    </div>
-
-    <div id="upgrade" class="screen hidden">
-      <h2 id="upgrade-title">Wave cleared!</h2>
-      <p>Choose a patch for Clawd</p>
-      <div class="cards" id="cards"></div>
-    </div>
-
-    <div id="paused" class="screen hidden">
-      <h2>Paused</h2>
-      <p>Press <kbd>P</kbd> to keep squashing</p>
-    </div>
-
-    <div id="gameover" class="screen hidden">
-      <h2>Merge conflict!</h2>
-      <p>The bugs reached <code>main</code>.</p>
-      <div class="stats" id="final-stats"></div>
-      <button id="restart-button">Press Enter to try again</button>
-    </div>
-
-    <button id="mute" title="Toggle sound (M)">sound: on</button>
+    <div id="toasts" aria-live="polite"></div>
+    <div id="banner"></div>
+    <div id="screen"></div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

@@ -16,3 +16,9 @@ export function clampToRadius(v: Vec2, radius: number): Vec2 {
   const len = length(v);
   return len <= radius ? v : { x: (v.x / len) * radius, z: (v.z / len) * radius };
 }
+
+export const directionTo = (from: Vec2, to: Vec2): Vec2 => normalize({ x: to.x - from.x, z: to.z - from.z });
+export const moveBy = (pos: Vec2, direction: Vec2, amount: number): Vec2 => ({
+  x: pos.x + direction.x * amount,
+  z: pos.z + direction.z * amount,
+});

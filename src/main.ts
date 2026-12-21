@@ -1,362 +1,431 @@
-import * as THREE from "three";
-import { Sfx } from "./audio";
-import { KeyboardInput } from "./input";
-import { BugViews } from "./render/bugs";
-import { buildClawd, poseClawd } from "./render/clawd";
-import { Effects } from "./render/effects";
-import { OffscreenIndicators } from "./render/offscreen";
-import { TokenViews } from "./render/tokens";
-import { buildWorld } from "./render/world";
-import { BugKind } from "./sim/bugs";
-import {
-  CASTLE_MAX_HP,
-  ISLAND_RADIUS,
-  chooseUpgrade,
-  comboMultiplier,
-  CONTEXT_MAX,
-  createGame,
-  Phase,
-  startGame,
-  step,
-  type GameEvent,
-  type GameState,
-} from "./sim/game";
-import { length } from "./sim/vec";
+import { Sound } from "./audio";
+import { Controls } from "./input";
+import { ACHIEVEMENT_SHELLS, ACHIEVEMENTS } from "./meta/achievements";
+import { buyPerk, dailySeed, localDateKey, parseProfile, wearHat } from "./meta/profile";
+import { RunTracker } from "./meta/runTracker";
+import { themeIndexForWave, themeName } from "./render/atmosphere";
+import { BUG_LOOKS } from "./render/bugs";
+import { powerUpColor } from "./render/props";
+import { renderThumbnails, type Thumbnails } from "./render/thumbnails";
+import { BUG_SPECS, type BugKind } from "./sim/bugs";
+import { Difficulty } from "./sim/difficulty";
+import { chooseUpgrade, continueEndless, createGame, rerollUpgrades, startGame, step } from "./sim/game";
+import { NO_PERKS } from "./sim/perks";
+import { Phase, PowerUpKind, type GameEvent, type GameState, type RunConfig } from "./sim/state";
+import { upgradeById, type Upgrade } from "./sim/upgrades";
+import { vec } from "./sim/vec";
+import { BOSS_WAVE_EVERY, MUTATORS } from "./sim/waves";
+import { Stage } from "./stage";
+import { byId } from "./ui/dom";
+import { Hud } from "./ui/hud";
+import { Notices } from "./ui/notices";
+import { menuScreen, pauseScreen, resultsScreen, settingsScreen, shopScreen, trackerScreen, upgradeScreen, victoryScreen } from "./ui/screens";
 
 const SIM_DT = 1 / 60;
 const MAX_FRAME_SECONDS = 0.1;
-const HIGH_SCORE_KEY = "clawd-bug-bash.high-score";
+const PROFILE_KEY = "clawd-bug-bash.profile";
+/** Mashing the snap button as a wave ends must not pick a card. */
+const MENU_GRACE_SECONDS = 0.5;
+const GAME_OVER_DELAY_SECONDS = 1.4;
 
-const BUG_INTROS: Partial<Record<BugKind, string>> = {
-  [BugKind.OffByOne]: "<b>Off-by-one</b>: small, common, always one step from where you expected.",
-  [BugKind.NullPointer]: "<b>Null Pointer</b>: armoured. Takes a few snaps to dereference.",
-  [BugKind.RaceCondition]: "<b>Race Condition</b>: fast and unpredictable. Timing is everything.",
-  [BugKind.MemoryLeak]: "<b>Memory Leak</b>: pop it and it leaks droplets everywhere.",
-  [BugKind.Heisenbug]: "<b>The Heisenbug</b>: flickers out of existence when you look at it closely. Snap while it's solid!",
+const POWER_UP_TEXT: Record<PowerUpKind, [string, string]> = {
+  [PowerUpKind.Coffee]: ["Coffee!", "everything is faster"],
+  [PowerUpKind.Breakpoint]: ["Breakpoint!", "all bugs are paused"],
+  [PowerUpKind.RubberDuck]: ["Rubber duck!", "bugs stop to explain themselves"],
+  [PowerUpKind.SandBucket]: ["Bucket of sand!", "the castle is patched up"],
 };
 
-const KILL_COLORS: Record<BugKind, number> = {
-  [BugKind.OffByOne]: 0xb83b3b,
-  [BugKind.NullPointer]: 0x4f7be0,
-  [BugKind.RaceCondition]: 0xf2c230,
-  [BugKind.MemoryLeak]: 0x58c46a,
-  [BugKind.LeakDroplet]: 0x7fe08f,
-  [BugKind.Heisenbug]: 0xb07cff,
-};
+const profile = parseProfile(localStorage.getItem(PROFILE_KEY), new Date());
+const saveProfile = () => localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const sound = new Sound();
+const stage = new Stage(byId("scene") as HTMLCanvasElement, byId("float-layer"));
+const notices = new Notices(byId("toasts"), byId("banner"));
+const screenRoot = byId("screen");
+const hud = new Hud(byId("hud"), () => pause());
 
-const canvas = $<HTMLCanvasElement>("scene");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+let run = menuBackdrop();
+let tracker = new RunTracker(profile, null);
+let lastDailyDate: string | null = null;
+let isScreenOpen = false;
+let screenAge = 0;
+let slowMotionTime = 0;
+let hitStopTime = 0;
+let gameOverIn: number | null = null;
+let thumbnails: Thumbnails | null = null;
+const introducedKinds = new Set<BugKind>();
 
-const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
-const world = buildWorld();
-const scene = world.scene;
-const clawdRig = buildClawd();
-scene.add(clawdRig.root);
-const snapRingMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false });
-const reachRing = new THREE.Mesh(new THREE.RingGeometry(0.96, 1, 48), snapRingMaterial);
-reachRing.rotation.x = -Math.PI / 2;
-reachRing.position.y = 0.03;
-scene.add(reachRing);
+const isPlaying = () => !isScreenOpen && (run.phase === Phase.Playing || run.phase === Phase.WaveIntro);
+const controls = new Controls(isPlaying, byId("touch-controls"));
 
-const bugViews = new BugViews(scene, (bug) => {
-  const isFromSea = Math.hypot(bug.pos.x, bug.pos.z) > ISLAND_RADIUS + 1;
-  if (isFromSea) effects.burst(bug.pos, 0xd8f4ff, 10, 3, 0);
-});
-const tokenViews = new TokenViews(scene);
-const effects = new Effects(scene, $("float-layer"));
-const sfx = new Sfx();
-const offscreen = new OffscreenIndicators($("float-layer"));
+function menuBackdrop(): GameState {
+  return createGame({ seed: 1, difficulty: Difficulty.Normal, perks: NO_PERKS });
+}
 
-let state: GameState = createGame(Date.now());
-let snapAmount = 0;
-let celebrateTime = 0;
-let shownPhase: Phase | null = null;
-let isPaused = false;
-const seenKinds = new Set<BugKind>();
-let toastTimeout = 0;
-let bannerTimeout = 0;
+function openScreen(screen: HTMLElement): void {
+  screenRoot.replaceChildren(screen);
+  isScreenOpen = true;
+  screenAge = 0;
+  controls.release();
+  document.body.classList.remove("playing");
+}
 
-const input = new KeyboardInput(window, (event) => {
-  sfx.unlock();
-  if (event.code === "KeyM") toggleMute();
-  if (event.code === "KeyP" || event.code === "Escape") setPaused(!isPaused);
-  if (event.code === "Enter" || event.code === "NumpadEnter") {
-    if (state.phase === Phase.Title) beginRun();
-    else if (state.phase === Phase.GameOver) restart();
+function closeScreen(): void {
+  screenRoot.replaceChildren();
+  isScreenOpen = false;
+  document.body.classList.add("playing");
+  // A focused, now removed, button would otherwise leave Space with nothing to do.
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+function applySettings(): void {
+  sound.setVolumes(profile.settings.musicVolume, profile.settings.sfxVolume);
+  stage.applySettings(profile.settings, profile.hat);
+}
+
+function showMenu(): void {
+  run = menuBackdrop();
+  stage.reset();
+  hud.show(false);
+  notices.clear();
+  sound.setMood(0, false);
+  openScreen(menuScreen(profile, {
+    play: () => startRun(null),
+    playDaily: () => startRun(localDateKey(new Date())),
+    openShop: showShop,
+    openTracker: () => openScreen(trackerScreen(profile, getThumbnails(), showMenu)),
+    openSettings: () => showSettings(showMenu),
+    setDifficulty(difficulty) {
+      profile.settings.difficulty = difficulty;
+      saveProfile();
+      showMenu();
+    },
+  }));
+}
+
+function getThumbnails(): Thumbnails {
+  thumbnails ??= renderThumbnails();
+  return thumbnails;
+}
+
+function showShop(): void {
+  const refresh = (isBought: boolean) => {
+    if (isBought) sound.purchase();
+    else sound.refuse();
+    saveProfile();
+    stage.applySettings(profile.settings, profile.hat);
+    const scroll = screenRoot.firstElementChild?.scrollTop ?? 0;
+    showShop();
+    screenRoot.firstElementChild!.scrollTop = scroll;
+  };
+  openScreen(shopScreen(profile, getThumbnails(), {
+    buyPerk: (id) => refresh(buyPerk(profile, id)),
+    wearHat: (id) => refresh(wearHat(profile, id)),
+    back: showMenu,
+  }));
+}
+
+function showSettings(onBack: () => void): void {
+  openScreen(settingsScreen(profile.settings, () => {
+    applySettings();
+    saveProfile();
+  }, onBack));
+}
+
+function startRun(dailyDate: string | null): void {
+  // The daily build is the same challenge for everyone, so perks and difficulty stay out of it.
+  const config: RunConfig = dailyDate
+    ? { seed: dailySeed(dailyDate), difficulty: Difficulty.Normal, perks: NO_PERKS }
+    : { seed: Date.now(), difficulty: profile.settings.difficulty, perks: { ...profile.perks } };
+  lastDailyDate = dailyDate;
+  run = createGame(config);
+  tracker = new RunTracker(profile, dailyDate);
+  gameOverIn = null;
+  slowMotionTime = hitStopTime = 0;
+  stage.reset();
+  notices.clear();
+  introducedKinds.clear();
+  closeScreen();
+  hud.show(true);
+  startGame(run);
+}
+
+function endRun(isVictory: boolean): void {
+  gameOverIn = null;
+  const result = tracker.finish(run);
+  saveProfile();
+  openScreen(resultsScreen(run, result, isVictory, () => startRun(lastDailyDate), showMenu));
+}
+
+function pause(): void {
+  if (!isPlaying()) return;
+  openScreen(pauseScreen(run, { resume: closeScreen, settings: () => showSettings(reopenPause), endRun: () => endRun(false) }));
+}
+
+function reopenPause(): void {
+  closeScreen();
+  pause();
+}
+
+function showUpgrades(): void {
+  openScreen(upgradeScreen(run, pickUpgrade, () => {
+    rerollUpgrades(run);
+    sound.click();
+    showUpgrades();
+  }));
+}
+
+function pickUpgrade(upgrade: Upgrade): void {
+  chooseUpgrade(run, upgrade.id);
+  closeScreen();
+}
+
+function onPhaseEvent(event: GameEvent): void {
+  if (event.type === "wave-start") {
+    const isNewAct = event.wave % BOSS_WAVE_EVERY === 1;
+    const mutator = run.mutator ? MUTATORS[run.mutator] : null;
+    const isBoss = event.wave % BOSS_WAVE_EVERY === 0;
+    const subtitle = mutator ? `${mutator.title}: ${mutator.description}` : isBoss ? "something big is compiling..." : isNewAct ? themeName(event.wave) : "";
+    notices.announce(`Wave ${event.wave}`, subtitle, mutator || isNewAct ? 2.4 : 1.7);
+    if (isBoss) sound.bossWarning();
+    else sound.waveStart();
+    if (isNewAct && event.wave > 1) {
+      stage.world.celebrateGrowth();
+      stage.effects.burst(vec(0, 2), 0xf2d39b, 40, { speed: 5, height: 1.5 });
+    }
+  } else if (event.type === "wave-cleared") {
+    stage.celebrate(1.2);
+    sound.waveCleared();
+    if (event.isFlawless) notices.toast("Flawless!", "Not one bug touched the castle.");
+  } else if (event.type === "victory") {
+    sound.victory();
+    for (const [x, z] of [[-6, 2], [0, 5], [6, 2]]) stage.effects.confetti(vec(x, z), 100);
+    openScreen(victoryScreen(run, () => {
+      continueEndless(run);
+      showUpgrades();
+    }, () => endRun(true)));
+  } else if (event.type === "game-over") {
+    sound.gameOver();
+    stage.effects.burst(vec(0, 0), 0xe8c286, 90, { speed: 8, height: 1 });
+    stage.effects.shake(1);
+    slowMotionTime = GAME_OVER_DELAY_SECONDS;
+    gameOverIn = GAME_OVER_DELAY_SECONDS;
   }
-  if (state.phase === Phase.Upgrade) {
-    const index = ["Digit1", "Digit2", "Digit3"].indexOf(event.code);
-    if (index >= 0 && state.upgradeChoices[index]) pickUpgrade(index);
-  }
-});
-
-$("start-button").addEventListener("click", () => {
-  sfx.unlock();
-  beginRun();
-});
-$("restart-button").addEventListener("click", () => {
-  sfx.unlock();
-  restart();
-});
-$("mute").addEventListener("click", () => {
-  toggleMute();
-  $("mute").blur();
-});
-document.addEventListener("visibilitychange", () => (document.hidden ? sfx.suspend() : sfx.resume()));
-
-function setPaused(paused: boolean): void {
-  const isPausable = state.phase === Phase.Playing || state.phase === Phase.WaveIntro;
-  isPaused = paused && isPausable;
-  $("paused").classList.toggle("hidden", !isPaused);
-}
-window.addEventListener("blur", () => setPaused(true));
-
-function toggleMute(): void {
-  sfx.muted = !sfx.muted;
-  $("mute").textContent = `sound: ${sfx.muted ? "off" : "on"}`;
 }
 
-function beginRun(): void {
-  // Enter on a focused start button arrives as both a keydown and a click.
-  if (state.phase !== Phase.Title) return;
-  startGame(state);
-}
-
-function restart(): void {
-  if (state.phase !== Phase.GameOver) return;
-  state = createGame(Date.now());
-  seenKinds.clear();
-  startGame(state);
-}
-
-function pickUpgrade(index: number): void {
-  chooseUpgrade(state, state.upgradeChoices[index].id);
-}
-
-function highScore(): number {
-  return Number(localStorage.getItem(HIGH_SCORE_KEY) ?? 0);
-}
-
-function showBanner(html: string, seconds: number): void {
-  const banner = $("banner");
-  banner.innerHTML = html;
-  banner.classList.add("show");
-  window.clearTimeout(bannerTimeout);
-  bannerTimeout = window.setTimeout(() => banner.classList.remove("show"), seconds * 1000);
-}
-
-function showToast(html: string): void {
-  const toast = $("toast");
-  toast.innerHTML = html;
-  toast.classList.add("show");
-  window.clearTimeout(toastTimeout);
-  toastTimeout = window.setTimeout(() => toast.classList.remove("show"), 4500);
-}
-
-function renderScreens(): void {
-  if (shownPhase === state.phase) return;
-  shownPhase = state.phase;
-  const isInRun = state.phase !== Phase.Title;
-  $("title").classList.toggle("hidden", state.phase !== Phase.Title);
-  $("upgrade").classList.toggle("hidden", state.phase !== Phase.Upgrade);
-  $("gameover").classList.toggle("hidden", state.phase !== Phase.GameOver);
-  $("hud").classList.toggle("hidden", !isInRun);
-
-  if (state.phase === Phase.Title) {
-    const best = highScore();
-    $("title-best").textContent = best > 0 ? `Best score: ${best.toLocaleString()}` : "";
-  }
-  if (state.phase === Phase.Upgrade) {
-    $("upgrade-title").textContent = `Wave ${state.wave} cleared!`;
-    const cards = $("cards");
-    cards.innerHTML = "";
-    state.upgradeChoices.forEach((upgrade, i) => {
-      const card = document.createElement("div");
-      card.className = "card";
-      card.innerHTML = `<div class="key">[${i + 1}]</div><h3>${upgrade.title}</h3><p>${upgrade.description}</p>`;
-      card.addEventListener("click", () => pickUpgrade(i));
-      cards.appendChild(card);
-    });
-  }
-  if (state.phase === Phase.GameOver) {
-    const previousBest = highScore();
-    const isNewBest = state.score > previousBest;
-    if (isNewBest) localStorage.setItem(HIGH_SCORE_KEY, String(state.score));
-    $("final-stats").innerHTML = `
-      <div>Score: <b>${state.score.toLocaleString()}</b> ${isNewBest ? '<span class="new-best">NEW BEST!</span>' : ""}</div>
-      <div>Reached wave <b>${state.wave}</b></div>
-      <div>Bugs squashed: <b>${state.bugsSquashed}</b></div>
-      ${isNewBest ? "" : `<div>Best: ${previousBest.toLocaleString()}</div>`}`;
-  }
-}
-
-function renderHud(): void {
-  $("score").textContent = state.score.toLocaleString();
-  $("combo").textContent = state.combo >= 2 ? `${state.combo} combo  x${comboMultiplier(state.combo)}` : "";
-  $("wave").textContent = `Wave ${state.wave}`;
-  const remaining = state.spawnQueue.length + state.bugs.length;
-  $("bugs-left").textContent = state.phase === Phase.Playing ? `${remaining} bug${remaining === 1 ? "" : "s"} left` : "";
-  $("castle-fill").style.width = `${(state.castleHp / CASTLE_MAX_HP) * 100}%`;
-  $("context-fill").style.width = `${(state.context / CONTEXT_MAX) * 100}%`;
-  $("hud").classList.toggle("context-full", state.context >= CONTEXT_MAX);
-}
-
-function handleEvent(event: GameEvent): void {
+function onEvent(event: GameEvent): void {
+  const { effects } = stage;
   switch (event.type) {
     case "snap":
-      snapAmount = 1;
-      sfx.snap();
+      stage.playSnap();
+      sound.snap(event.hits);
       effects.ring(event.pos, event.radius, 0xffffff, 0.22);
+      if (event.hits >= 3) effects.shake(0.2);
       break;
     case "bug-hit":
-      effects.burst(event.pos, 0xfff1d6, 4, 2.5);
+      effects.burst(event.pos, 0xfff1d6, 4, { speed: 2.5 });
+      if (event.isCrit) {
+        sound.crit();
+        hitStopTime = 0.04;
+      }
+      if (profile.settings.showDamageNumbers && (event.isCrit || event.damage > 1)) {
+        effects.floatText(event.pos, `${event.damage}${event.isCrit ? "!" : ""}`, event.isCrit ? "crit" : "damage");
+      }
+      break;
+    case "chain":
+      effects.arc(event.from, event.to, 0xfff27a);
+      sound.chain();
       break;
     case "bug-killed": {
-      effects.burst(event.pos, KILL_COLORS[event.kind], event.kind === BugKind.Heisenbug ? 60 : 14, 4.5);
-      const isBig = event.points >= 50;
-      effects.floatText(event.pos, `+${event.points}`, isBig ? "big" : "");
-      sfx.squash(state.combo);
-      if (event.kind === BugKind.Heisenbug) {
-        effects.shake(0.6, 0.4);
-        showBanner("Heisenbug squashed!<small>(it was observed one too many times)</small>", 2.2);
+      const isBoss = BUG_SPECS[event.kind].isBoss;
+      effects.burst(event.pos, BUG_LOOKS[event.kind].body, isBoss ? 90 : 14, { speed: isBoss ? 8 : 4.5 });
+      effects.floatText(event.pos, `+${event.points}`, event.points >= 100 ? "big" : "");
+      sound.squash(run.combo);
+      if (isBoss) {
+        effects.shake(1);
+        effects.ring(event.pos, 9, BUG_LOOKS[event.kind].body, 0.8);
+        slowMotionTime = 0.9;
+        sound.bossDefeated();
+        notices.announce(`${BUG_SPECS[event.kind].displayName} squashed!`, "", 2);
       }
       break;
     }
+    case "bug-forked":
+      effects.burst(event.pos, 0xff7a2f, 8, { speed: 3 });
+      break;
+    case "bug-surfaced":
+      effects.burst(event.pos, 0xd9b678, 18, { speed: 4, height: 0 });
+      sound.surfaced();
+      break;
+    case "boss-spawned":
+      effects.shake(0.5);
+      notices.announce(BUG_SPECS[event.kind].displayName, BUG_SPECS[event.kind].description, 3.2);
+      introducedKinds.add(event.kind);
+      break;
+    case "feature-escaped":
+      effects.burst(event.pos, 0xffc93c, 12);
+      notices.toast("The Feature got away.", "It has been moved to the next sprint.");
+      break;
     case "castle-hit":
-      effects.burst(event.pos, 0xe8c286, 18, 4);
+      effects.burst(event.pos, 0xe8c286, 18);
       effects.floatText(event.pos, `-${event.damage}`, "hurt");
-      effects.shake(0.5, 0.3);
-      sfx.castleHit();
+      effects.shake(0.35 + event.damage * 0.08);
+      sound.castleHit();
+      if (!profile.settings.reduceFlashing) {
+        byId("vignette").animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 450 });
+      }
       break;
     case "token-collected":
-      sfx.token();
+      sound.token();
       break;
-    case "dash":
-      effects.burst(event.pos, 0xf2d39b, 10, 3, 0.1);
-      sfx.dash();
-      break;
-    case "ultrathink":
-      effects.ring(event.pos, event.radius, 0xc38bff, 0.6);
-      effects.ring(event.pos, event.radius * 0.7, 0x8fb8ff, 0.45);
-      effects.burst(event.pos, 0xc38bff, 40, 7);
-      effects.shake(0.7, 0.4);
-      sfx.ultrathink();
-      showBanner("ULTRATHINK", 1);
-      break;
-    case "wave-start": {
-      sfx.waveStart();
-      const isBossWave = state.spawnQueue.includes(BugKind.Heisenbug);
-      showBanner(`Wave ${event.wave}${isBossWave ? "<small>a Heisenbug approaches...</small>" : ""}`, 1.8);
+    case "power-up-collected": {
+      const [title, text] = POWER_UP_TEXT[event.kind];
+      notices.toast(title, text);
+      sound.powerUp(event.kind);
+      effects.ring(event.pos, 3, powerUpColor(event.kind), 0.5);
+      if (event.kind === PowerUpKind.Breakpoint) effects.disc(event.pos, 18, 0x9fd8ff, 0.7);
       break;
     }
-    case "wave-cleared":
-      celebrateTime = 1.2;
-      sfx.waveCleared();
+    case "bubble-fired":
+      sound.bubble();
       break;
-    case "game-over":
-      sfx.gameOver();
+    case "bubble-popped":
+      sound.bubblePop();
+      effects.ring(event.pos, event.radius, 0xbfeaff, 0.2);
       break;
+    case "dash":
+      effects.burst(event.pos, 0xf2d39b, 10, { speed: 3, height: 0.1 });
+      sound.dash();
+      break;
+    case "ultrathink":
+      effects.disc(event.pos, event.radius, 0xc38bff, 0.6);
+      effects.ring(event.pos, event.radius, 0xc38bff, 0.6);
+      effects.ring(event.pos, event.radius * 0.7, 0x8fb8ff, 0.45);
+      effects.burst(event.pos, 0xc38bff, 50, { speed: 8 });
+      effects.shake(0.7);
+      slowMotionTime = 0.25;
+      sound.ultrathink();
+      break;
+    case "upgrade-chosen": {
+      const { evolvesFrom, title, description } = upgradeById(event.id);
+      sound.upgrade(evolvesFrom !== undefined);
+      effects.ring(run.clawd.pos, 4, evolvesFrom ? 0xffd35c : 0xd97757, 0.6);
+      if (evolvesFrom) {
+        effects.confetti(run.clawd.pos, 80);
+        notices.toast(`Evolved: ${title}!`, description);
+      }
+      break;
+    }
+    default:
+      onPhaseEvent(event);
   }
 }
 
-function announceNewBugKinds(): void {
-  for (const bug of state.bugs) {
-    if (seenKinds.has(bug.kind)) continue;
-    seenKinds.add(bug.kind);
-    const intro = BUG_INTROS[bug.kind];
-    if (intro) showToast(`New bug! ${intro}`);
+function introduceNewBugs(): void {
+  for (const { kind } of run.bugs) {
+    if (introducedKinds.has(kind)) continue;
+    introducedKinds.add(kind);
+    // Regulars are only explained until the player has squashed a few.
+    if ((profile.bugsSquashed[kind] ?? 0) < 5) notices.toast(BUG_SPECS[kind].displayName, BUG_SPECS[kind].description);
   }
 }
 
-const cameraTarget = new THREE.Vector3();
-const cameraPosition = new THREE.Vector3(0, 18, 16);
-let clawdYaw = 0;
-
-function updateCamera(time: number, shake: THREE.Vector3): void {
-  if (state.phase === Phase.Title) {
-    const angle = time * 0.12;
-    cameraTarget.set(0, 0.5, 0);
-    cameraPosition.set(Math.sin(angle) * 22, 13, Math.cos(angle) * 22);
-  } else {
-    const focusX = state.clawd.pos.x * 0.55;
-    const focusZ = state.clawd.pos.z * 0.55;
-    cameraTarget.lerp(new THREE.Vector3(focusX, 0, focusZ - 0.5), 0.08);
-    cameraPosition.lerp(new THREE.Vector3(focusX, 13, focusZ + 13), 0.06);
+function drainEvents(): void {
+  if (run.events.length === 0) return;
+  const { events } = run;
+  run.events = [];
+  for (const event of events) onEvent(event);
+  const earned = tracker.record(events, run);
+  for (const id of earned) {
+    notices.toast(`${ACHIEVEMENTS[id].icon} ${ACHIEVEMENTS[id].title}`, `Achievement! +${ACHIEVEMENT_SHELLS} shells`);
+    sound.achievement();
   }
-  camera.position.copy(cameraPosition).add(shake);
-  camera.lookAt(cameraTarget);
+  if (earned.length > 0 || events.some((e) => e.type === "wave-cleared")) saveProfile();
 }
 
-function updateClawdVisual(time: number, frameDt: number, moveAmount: number): void {
-  const clawd = state.clawd;
-  clawdRig.root.position.set(clawd.pos.x, 0, clawd.pos.z);
-  const targetYaw = state.phase === Phase.Title ? Math.sin(time) * 0.3 : clawd.facing.x * 0.55 * Math.max(moveAmount, 0.3);
-  clawdYaw += (targetYaw - clawdYaw) * Math.min(1, frameDt * 10);
-  clawdRig.root.rotation.y = clawdYaw;
-  snapAmount = Math.max(0, snapAmount - frameDt * 6);
-  celebrateTime = Math.max(0, celebrateTime - frameDt);
-  poseClawd(clawdRig, {
-    time,
-    moveAmount: state.phase === Phase.Title ? 0.3 + Math.max(0, Math.sin(time * 0.7)) * 0.7 : moveAmount,
-    snapAmount: state.phase === Phase.Title ? Math.max(0, Math.sin(time * 5)) ** 8 : snapAmount,
-    isDashing: clawd.dashTimeLeft > 0,
-    isHappy: celebrateTime > 0 || state.phase === Phase.Upgrade,
-  });
-  reachRing.position.set(clawd.pos.x, 0.03, clawd.pos.z);
-  reachRing.scale.setScalar(state.stats.snapRadius);
-  reachRing.visible = state.phase === Phase.Playing || state.phase === Phase.WaveIntro;
-  snapRingMaterial.opacity = clawd.snapCooldown > 0 ? 0.08 : 0.22;
+function driveMenuWithGamepad(): void {
+  const menu = controls.readMenu();
+  if (!isScreenOpen) {
+    if (menu.isPause) pause();
+    return;
+  }
+  const buttons = [...screenRoot.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+  const focused = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (menu.step !== 0) buttons[(Math.max(0, focused + menu.step) + buttons.length) % buttons.length]?.focus();
+  if (menu.isConfirm && screenAge > MENU_GRACE_SECONDS) (buttons[focused] ?? screenRoot.querySelector<HTMLButtonElement>(".primary"))?.click();
 }
 
-function resize(): void {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  renderer.setSize(width, height, false);
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
-}
-window.addEventListener("resize", resize);
-resize();
+window.addEventListener("keydown", (event) => {
+  sound.unlock();
+  if (event.repeat) return;
+  if (event.code === "KeyM") {
+    const isMuted = profile.settings.musicVolume === 0 && profile.settings.sfxVolume === 0;
+    Object.assign(profile.settings, isMuted ? { musicVolume: 0.6, sfxVolume: 0.8 } : { musicVolume: 0, sfxVolume: 0 });
+    applySettings();
+    saveProfile();
+    notices.toast("Sound", isMuted ? "on" : "off");
+  }
+  const isPauseKey = event.code === "KeyP" || event.code === "Escape";
+  if (isPauseKey && isPlaying()) pause();
+  else if (isPauseKey && screenRoot.querySelector(".screen") && run.phase !== Phase.Title && (run.phase === Phase.Playing || run.phase === Phase.WaveIntro)) closeScreen();
+  if (!isScreenOpen || screenAge < MENU_GRACE_SECONDS) return;
+  if (run.phase === Phase.Upgrade) {
+    const upgrade = run.upgradeChoices[["Digit1", "Digit2", "Digit3"].indexOf(event.code)];
+    if (upgrade) pickUpgrade(upgrade);
+    else if (event.code === "KeyR" && run.rerollsLeft > 0) {
+      rerollUpgrades(run);
+      sound.click();
+      showUpgrades();
+    }
+  } else if (event.code === "Enter" && document.activeElement === document.body) {
+    screenRoot.querySelector<HTMLButtonElement>(".primary")?.click();
+  }
+});
+window.addEventListener("pointerdown", () => sound.unlock());
+window.addEventListener("blur", () => pause());
+document.addEventListener("visibilitychange", () => (document.hidden ? sound.suspend() : sound.resume()));
 
-let lastTime = performance.now();
+let lastFrameAt = performance.now();
 let accumulator = 0;
 
 function frame(now: number): void {
-  const frameDt = Math.min(MAX_FRAME_SECONDS, (now - lastTime) / 1000);
-  lastTime = now;
+  const realDt = Math.min(MAX_FRAME_SECONDS, (now - lastFrameAt) / 1000);
+  lastFrameAt = now;
   const time = now / 1000;
-  const frameInput = input.read();
+  screenAge += realDt;
+  driveMenuWithGamepad();
 
-  accumulator += isPaused ? 0 : frameDt;
-  while (accumulator >= SIM_DT) {
-    step(state, frameInput, SIM_DT);
-    accumulator -= SIM_DT;
+  slowMotionTime = Math.max(0, slowMotionTime - realDt);
+  hitStopTime = Math.max(0, hitStopTime - realDt);
+  const dt = hitStopTime > 0 ? 0 : realDt * (slowMotionTime > 0 ? 0.3 : 1);
+  if (isPlaying()) {
+    const intent = controls.read();
+    accumulator += dt;
+    while (accumulator >= SIM_DT) {
+      step(run, intent, SIM_DT);
+      accumulator -= SIM_DT;
+    }
   }
-  for (const event of state.events) handleEvent(event);
-  state.events = [];
-  announceNewBugKinds();
+  drainEvents();
+  introduceNewBugs();
+  if (run.phase === Phase.Upgrade && !isScreenOpen) showUpgrades();
+  if (gameOverIn !== null) {
+    gameOverIn -= realDt;
+    if (gameOverIn <= 0) endRun(false);
+  }
 
-  const moveAmount = state.phase === Phase.Playing || state.phase === Phase.WaveIntro ? Math.min(1, length(frameInput.move)) : 0;
-  updateClawdVisual(time, frameDt, state.clawd.dashTimeLeft > 0 ? 1 : moveAmount);
-  bugViews.sync(state.bugs, time);
-  tokenViews.sync(state.tokens, time);
-  world.update(time, state.castleHp, state.clawd.pos);
-  const shake = effects.update(frameDt, camera, { width: window.innerWidth, height: window.innerHeight });
-  updateCamera(time, shake);
-  camera.updateMatrixWorld();
-  offscreen.update(state.bugs, camera, window.innerWidth, window.innerHeight, (bug) => `#${KILL_COLORS[bug.kind].toString(16).padStart(6, "0")}`);
-  renderScreens();
-  if (state.phase !== Phase.Title) renderHud();
-  renderer.render(scene, camera);
+  const act = themeIndexForWave(run.wave);
+  if (run.phase !== Phase.Title) {
+    hud.update(run);
+    sound.setMood(act, run.bugs.some((b) => BUG_SPECS[b.kind].isBoss));
+  }
+  stage.render(run, time, realDt, profile.settings);
+  if (stage.world.atmosphere.didThunder) sound.thunder();
   requestAnimationFrame(frame);
 }
+
+applySettings();
+showMenu();
 requestAnimationFrame(frame);
 
 declare global {
@@ -365,4 +434,4 @@ declare global {
     clawdGame: { state: () => GameState };
   }
 }
-window.clawdGame = { state: () => state };
+window.clawdGame = { state: () => run };

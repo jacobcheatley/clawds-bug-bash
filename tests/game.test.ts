@@ -1,65 +1,51 @@
 import { describe, expect, it } from "vitest";
-import { BugKind, BUG_SPECS, HEISENBUG_OBSERVE_RADIUS } from "../src/sim/bugs";
-import {
-  CASTLE_MAX_HP,
-  chooseUpgrade,
-  comboMultiplier,
-  CONTEXT_MAX,
-  createGame,
-  ISLAND_RADIUS,
-  isHeisenbugPhased,
-  NO_INPUT,
-  Phase,
-  spawnBug,
-  startGame,
-  step,
-  WAVE_INTRO_SECONDS,
-  type GameState,
-  type InputFrame,
-} from "../src/sim/game";
-import { createRng } from "../src/sim/rng";
-import { applyUpgrade, BASE_STATS, offerUpgrades, UpgradeId } from "../src/sim/upgrades";
-import { vec } from "../src/sim/vec";
-import { planWave } from "../src/sim/waves";
-
-const DT = 1 / 60;
-
-function playingGame(): GameState {
-  const state = createGame(42);
-  startGame(state);
-  step(state, NO_INPUT, WAVE_INTRO_SECONDS + 0.01);
-  state.spawnQueue = [];
-  state.events = [];
-  return state;
-}
-
-function input(overrides: Partial<InputFrame>): InputFrame {
-  return { ...NO_INPUT, ...overrides };
-}
-
-function run(state: GameState, seconds: number, frame: InputFrame = NO_INPUT): void {
-  for (let t = 0; t < seconds; t += DT) step(state, frame, DT);
-}
+import { BUG_SPECS, BugKind } from "../src/sim/bugs";
+import { comboMultiplier, CONTEXT_MAX } from "../src/sim/combat";
+import { Difficulty } from "../src/sim/difficulty";
+import { chooseUpgrade, continueEndless, createGame, rerollUpgrades, shellReward, startGame, step, WAVE_INTRO_SECONDS } from "../src/sim/game";
+import { CASTLE_RADIUS, ISLAND_RADIUS } from "../src/sim/layout";
+import { NO_PERKS, PerkId } from "../src/sim/perks";
+import { defaultRun, NO_INPUT, Phase } from "../src/sim/state";
+import { UpgradeId } from "../src/sim/upgrades";
+import { length, vec } from "../src/sim/vec";
+import { FINAL_WAVE } from "../src/sim/waves";
+import { busyBeach, DT, emptyBeach, input, placeBug, run } from "./helpers";
 
 describe("game flow", () => {
   it("stays on the title screen until started", () => {
-    const state = createGame(1);
+    const state = createGame(defaultRun(1));
     run(state, 1, input({ move: vec(1, 0) }));
     expect(state.phase).toBe(Phase.Title);
     expect(state.clawd.pos).toEqual(vec(0, 3.5));
   });
 
   it("starting shows the wave intro, then begins playing", () => {
-    const state = createGame(1);
+    const state = createGame(defaultRun(1));
     startGame(state);
     expect(state.phase).toBe(Phase.WaveIntro);
-    expect(state.wave).toBe(1);
     run(state, WAVE_INTRO_SECONDS + 0.05);
     expect(state.phase).toBe(Phase.Playing);
   });
 
+  it("cannot be started twice", () => {
+    const state = createGame(defaultRun(1));
+    startGame(state);
+    expect(() => startGame(state)).toThrow(/expected phase title/);
+  });
+
+  it("the same seed gives the same first wave", () => {
+    const spawned = [1, 2].map(() => {
+      const state = createGame(defaultRun(77));
+      startGame(state);
+      run(state, 6);
+      return state.bugs.map((b) => [b.kind, b.pos]);
+    });
+    expect(spawned[0].length).toBeGreaterThan(0);
+    expect(spawned[0]).toEqual(spawned[1]);
+  });
+
   it("clearing every bug offers three upgrades, and choosing one starts the next wave", () => {
-    const state = playingGame();
+    const state = emptyBeach();
     step(state, NO_INPUT, DT);
     expect(state.phase).toBe(Phase.Upgrade);
     expect(state.upgradeChoices).toHaveLength(3);
@@ -69,227 +55,157 @@ describe("game flow", () => {
   });
 
   it("refuses an upgrade that was not offered", () => {
-    const state = playingGame();
+    const state = emptyBeach();
     step(state, NO_INPUT, DT);
-    const notOffered = Object.values(UpgradeId).find((id) => !state.upgradeChoices.some((u) => u.id === id))!;
-    expect(() => chooseUpgrade(state, notOffered)).toThrow(/not offered/);
+    expect(() => chooseUpgrade(state, UpgradeId.AgentSwarm)).toThrow(/not offered/);
+  });
+
+  it("rerolls are limited", () => {
+    const state = emptyBeach();
+    step(state, NO_INPUT, DT);
+    rerollUpgrades(state);
+    expect(state.rerollsLeft).toBe(0);
+    const choices = state.upgradeChoices;
+    rerollUpgrades(state);
+    expect(state.upgradeChoices).toBe(choices);
   });
 
   it("ends the game when the sandcastle runs out of HP", () => {
-    const state = playingGame();
+    const state = busyBeach();
     state.castleHp = 1;
-    spawnBug(state, BugKind.OffByOne, vec(0, -2.0));
+    placeBug(state, BugKind.OffByOne, 0, -2.2);
     run(state, 1);
     expect(state.phase).toBe(Phase.GameOver);
-    expect(state.events.some((e) => e.type === "game-over")).toBe(true);
+    expect(state.events.filter((e) => e.type === "game-over")).toHaveLength(1);
+  });
+
+  it("clearing the final wave is a victory that can continue into endless mode", () => {
+    const state = emptyBeach();
+    state.wave = FINAL_WAVE;
+    step(state, NO_INPUT, DT);
+    expect(state.phase).toBe(Phase.Victory);
+    continueEndless(state);
+    chooseUpgrade(state, state.upgradeChoices[0].id);
+    expect(state.wave).toBe(FINAL_WAVE + 1);
+  });
+
+  it("clearing a wave collects the tokens left lying around", () => {
+    const state = emptyBeach();
+    state.tokens.push({ id: 999, pos: vec(-9, -9), age: 0 });
+    step(state, NO_INPUT, DT);
+    expect(state.context).toBeGreaterThan(0);
+    expect(state.tokensCollected).toBe(1);
+  });
+
+  it("a leftover Feature does not hold up the end of a wave", () => {
+    const state = emptyBeach();
+    placeBug(state, BugKind.Feature, -8, 0);
+    step(state, NO_INPUT, DT);
+    expect(state.phase).toBe(Phase.Upgrade);
+  });
+
+  it("harder difficulties pay more shells for the same run", () => {
+    const [chill, hard] = [Difficulty.Chill, Difficulty.Hard].map((difficulty) => {
+      const state = createGame({ ...defaultRun(1), difficulty });
+      state.tokensCollected = 100;
+      state.wave = 8;
+      return shellReward(state);
+    });
+    expect(hard).toBeGreaterThan(chill);
+  });
+
+  it("perks carry into a new run", () => {
+    const plain = createGame(defaultRun(1));
+    const perked = createGame({ ...defaultRun(1), perks: { ...NO_PERKS, [PerkId.Foundations]: 2, [PerkId.Intern]: 1, [PerkId.LegDay]: 1 } });
+    expect(perked.castleHp).toBe(plain.castleHp + 6);
+    expect(perked.stats.subagentCount).toBe(1);
+    expect(perked.stats.moveSpeed).toBeGreaterThan(plain.stats.moveSpeed);
   });
 });
 
 describe("Clawd movement", () => {
   it("cannot leave the island", () => {
-    const state = playingGame();
-    spawnBug(state, BugKind.OffByOne, vec(0, -16)); // keeps the wave alive
-    run(state, 10, input({ move: vec(0, 1) }));
-    expect(Math.hypot(state.clawd.pos.x, state.clawd.pos.z)).toBeLessThanOrEqual(ISLAND_RADIUS + 1e-9);
+    const state = busyBeach();
+    run(state, 5, input({ move: vec(0, 1) }));
+    expect(length(state.clawd.pos)).toBeCloseTo(ISLAND_RADIUS);
   });
 
   it("cannot walk into the sandcastle", () => {
-    const state = playingGame();
-    spawnBug(state, BugKind.OffByOne, vec(16, 0));
+    const state = busyBeach();
+    state.clawd.pos = vec(0, 5);
     run(state, 2, input({ move: vec(0, -1) }));
-    expect(Math.hypot(state.clawd.pos.x, state.clawd.pos.z)).toBeGreaterThan(1.8);
+    expect(length(state.clawd.pos)).toBeGreaterThan(CASTLE_RADIUS);
   });
 
   it("dashing covers more ground than walking", () => {
-    const walker = playingGame();
-    const dasher = playingGame();
-    for (const s of [walker, dasher]) {
-      s.clawd.pos = vec(-10, 6);
-      spawnBug(s, BugKind.OffByOne, vec(0, -16));
-    }
-    step(dasher, input({ move: vec(1, 0), dash: true }), DT);
-    run(dasher, 0.3, input({ move: vec(1, 0) }));
-    step(walker, input({ move: vec(1, 0) }), DT);
-    run(walker, 0.3, input({ move: vec(1, 0) }));
-    expect(dasher.clawd.pos.x).toBeGreaterThan(walker.clawd.pos.x + 1);
+    const distances = [true, false].map((dash) => {
+      const state = busyBeach();
+      state.clawd.pos = vec(-10, 6);
+      step(state, input({ move: vec(1, 0), dash }), DT);
+      run(state, 0.3, input({ move: vec(1, 0) }));
+      return state.clawd.pos.x;
+    });
+    expect(distances[0]).toBeGreaterThan(distances[1] + 1);
   });
 });
 
 describe("snapping", () => {
-  it("kills a bug in reach and scores its points", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(5, 5);
-    const target = spawnBug(state, BugKind.OffByOne, vec(6, 5));
-    spawnBug(state, BugKind.OffByOne, vec(0, -16));
+  it("kills a bug in reach, scores it and drops a token", () => {
+    const state = busyBeach();
+    placeBug(state, BugKind.OffByOne, 6, 5);
     step(state, input({ snap: true }), DT);
-    expect(state.bugs).not.toContain(target);
+    expect(state.bugs).toHaveLength(0);
     expect(state.score).toBe(BUG_SPECS[BugKind.OffByOne].points);
     expect(state.tokens).toHaveLength(1);
   });
 
   it("does not reach a bug beyond the snap radius", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(5, 5);
-    spawnBug(state, BugKind.OffByOne, vec(5 + BASE_STATS.snapRadius + 1, 5));
+    const state = busyBeach();
+    placeBug(state, BugKind.OffByOne, 5 + state.stats.snapRadius + 1, 5);
     step(state, input({ snap: true }), DT);
     expect(state.bugs).toHaveLength(1);
   });
 
   it("respects the cooldown between snaps", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(5, 5);
-    spawnBug(state, BugKind.NullPointer, vec(6, 5));
+    const state = busyBeach();
+    const beetle = placeBug(state, BugKind.NullPointer, 6, 5);
     step(state, input({ snap: true }), DT);
     step(state, input({ snap: true }), DT);
-    expect(state.bugs[0].hp).toBe(BUG_SPECS[BugKind.NullPointer].maxHp - 1);
+    expect(beetle.hp).toBe(beetle.maxHp - 1);
   });
 
-  it("popping a memory leak releases droplets", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(5, 5);
-    const leak = spawnBug(state, BugKind.MemoryLeak, vec(6, 5));
-    leak.hp = 1;
-    step(state, input({ snap: true }), DT);
-    expect(state.bugs.map((b) => b.kind)).toEqual([BugKind.LeakDroplet, BugKind.LeakDroplet]);
-  });
-
-  it("chained kills build a combo multiplier", () => {
-    expect(comboMultiplier(1)).toBe(1);
-    expect(comboMultiplier(5)).toBe(2);
-    expect(comboMultiplier(12)).toBe(3);
-    const state = playingGame();
-    state.clawd.pos = vec(5, 5);
-    spawnBug(state, BugKind.OffByOne, vec(0, -16));
+  it("chained kills build a combo that multiplies points", () => {
+    expect([1, 4, 5, 12].map(comboMultiplier)).toEqual([1, 1, 2, 3]);
+    const state = busyBeach();
     for (let i = 0; i < 6; i++) {
-      spawnBug(state, BugKind.OffByOne, vec(6, 5));
+      placeBug(state, BugKind.OffByOne, 6, 5);
       step(state, input({ snap: true }), DT);
-      run(state, BASE_STATS.snapCooldownSeconds);
+      run(state, state.stats.snapCooldownSeconds);
     }
     expect(state.combo).toBe(6);
     expect(state.score).toBe(10 * 4 + 20 * 2);
   });
-});
 
-describe("bugs", () => {
-  it("walk to the sandcastle and damage it", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(10, 10);
-    spawnBug(state, BugKind.OffByOne, vec(-6, 0));
-    run(state, 6);
-    expect(state.castleHp).toBe(CASTLE_MAX_HP - BUG_SPECS[BugKind.OffByOne].castleDamage);
-    expect(state.bugs).toHaveLength(0);
-  });
-
-  it("are blocked by Clawd standing in their path", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(-4, 0);
-    spawnBug(state, BugKind.OffByOne, vec(-8, 0));
-    run(state, 6);
-    expect(state.castleHp).toBe(CASTLE_MAX_HP);
-  });
-
-  it("the Heisenbug only phases out while observed", () => {
-    const state = playingGame();
-    const boss = spawnBug(state, BugKind.Heisenbug, vec(0, 8));
-    boss.age = 2.0;
-    expect(isHeisenbugPhased(boss, vec(0, 8 + HEISENBUG_OBSERVE_RADIUS + 1))).toBe(false);
-    expect(isHeisenbugPhased(boss, vec(0, 9))).toBe(true);
-    boss.age = 0.5;
-    expect(isHeisenbugPhased(boss, vec(0, 9))).toBe(false);
-  });
-
-  it("a phased Heisenbug cannot be snapped", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(0, 9);
-    const boss = spawnBug(state, BugKind.Heisenbug, vec(0, 10));
-    boss.age = 2.0;
+  it("a combo lapses after a pause", () => {
+    const state = busyBeach();
+    placeBug(state, BugKind.OffByOne, 6, 5);
     step(state, input({ snap: true }), DT);
-    expect(boss.hp).toBe(BUG_SPECS[BugKind.Heisenbug].maxHp);
+    run(state, 3);
+    expect(state.combo).toBe(0);
+    expect(state.bestCombo).toBe(1);
   });
 });
 
-describe("tokens and ultrathink", () => {
-  it("collecting tokens fills the context meter", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(5, 5);
-    spawnBug(state, BugKind.OffByOne, vec(16, 0));
-    state.tokens.push({ id: 999, pos: vec(5.3, 5), age: 0 });
-    step(state, NO_INPUT, DT);
-    expect(state.tokens).toHaveLength(0);
-    expect(state.context).toBeGreaterThan(0);
-  });
-
-  it("ultrathink needs a full context window and damages every bug nearby", () => {
-    const state = playingGame();
-    state.clawd.pos = vec(5, 5);
-    spawnBug(state, BugKind.NullPointer, vec(9, 5));
-    spawnBug(state, BugKind.NullPointer, vec(5, 9));
-    const outOfRange = spawnBug(state, BugKind.OffByOne, vec(0, -16));
+describe("ultrathink", () => {
+  it("does nothing until the context window is full, then hits every bug nearby", () => {
+    const state = busyBeach();
+    const near = placeBug(state, BugKind.NullPointer, 9, 5);
+    const far = placeBug(state, BugKind.NullPointer, -9, -9);
     step(state, input({ ultrathink: true }), DT);
-    expect(state.bugs).toHaveLength(3);
+    expect(near.hp).toBe(near.maxHp);
     state.context = CONTEXT_MAX;
     step(state, input({ ultrathink: true }), DT);
-    expect(state.bugs).toEqual([outOfRange]);
+    expect(state.bugs).toEqual([far]);
     expect(state.context).toBe(0);
-  });
-
-  it("clearing a wave collects the tokens left lying around", () => {
-    const state = playingGame();
-    state.tokens.push({ id: 999, pos: vec(-9, -9), age: 0 });
-    step(state, NO_INPUT, DT);
-    expect(state.phase).toBe(Phase.Upgrade);
-    expect(state.context).toBeGreaterThan(0);
-  });
-});
-
-describe("waves and upgrades", () => {
-  it("later waves are bigger and faster, with a boss every fifth wave", () => {
-    const rng = createRng(7);
-    const w1 = planWave(1, rng);
-    const w5 = planWave(5, rng);
-    expect(w5.spawns.length).toBeGreaterThan(w1.spawns.length);
-    expect(w5.spawnIntervalSeconds).toBeLessThan(w1.spawnIntervalSeconds);
-    expect(w1.spawns).not.toContain(BugKind.Heisenbug);
-    expect(w5.spawns).toContain(BugKind.Heisenbug);
-  });
-
-  it("wave one only has the simplest bugs", () => {
-    expect(new Set(planWave(1, createRng(3)).spawns)).toEqual(new Set([BugKind.OffByOne]));
-  });
-
-  it("does not offer a castle repair at full HP", () => {
-    for (let seed = 0; seed < 50; seed++) {
-      const offered = offerUpgrades(BASE_STATS, CASTLE_MAX_HP, CASTLE_MAX_HP, createRng(seed));
-      expect(offered.map((u) => u.id)).not.toContain(UpgradeId.Patch);
-    }
-  });
-
-  it("still offers an upgrade once every stat is maxed out", () => {
-    let stats = BASE_STATS;
-    for (let i = 0; i < 40; i++) {
-      for (const id of Object.values(UpgradeId)) stats = applyUpgrade(stats, id);
-    }
-    const offered = offerUpgrades(stats, CASTLE_MAX_HP, CASTLE_MAX_HP, createRng(1));
-    expect(offered.map((u) => u.id)).toEqual([UpgradeId.FreshContext]);
-  });
-
-  it("hotfix repairs the castle without exceeding max HP", () => {
-    const state = playingGame();
-    state.castleHp = CASTLE_MAX_HP - 2;
-    state.phase = Phase.Upgrade;
-    state.upgradeChoices = offerUpgrades(state.stats, 0, CASTLE_MAX_HP, createRng(1), 7);
-    chooseUpgrade(state, UpgradeId.Patch);
-    expect(state.castleHp).toBe(CASTLE_MAX_HP);
-  });
-
-  it("tidal dash squashes bugs Clawd dashes through", () => {
-    const state = playingGame();
-    state.stats = { ...state.stats, dashDamages: true };
-    state.clawd.pos = vec(-8, 6);
-    spawnBug(state, BugKind.OffByOne, vec(-6, 6));
-    spawnBug(state, BugKind.OffByOne, vec(0, -16));
-    step(state, input({ move: vec(1, 0), dash: true }), DT);
-    run(state, 0.25, input({ move: vec(1, 0) }));
-    expect(state.bugsSquashed).toBe(1);
   });
 });

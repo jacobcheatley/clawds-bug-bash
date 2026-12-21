@@ -1,44 +1,141 @@
-import type { InputFrame } from "./sim/game";
-import { normalize, vec } from "./sim/vec";
+import type { InputFrame } from "./sim/state";
+import { clampToRadius, length, vec, type Vec2 } from "./sim/vec";
 
-const UP = ["KeyW", "ArrowUp"];
-const DOWN = ["KeyS", "ArrowDown"];
-const LEFT = ["KeyA", "ArrowLeft"];
-const RIGHT = ["KeyD", "ArrowRight"];
-const SNAP = ["Space", "KeyJ"];
-const DASH = ["ShiftLeft", "ShiftRight", "KeyK"];
-const ULTRATHINK = ["KeyQ", "KeyE", "KeyL"];
+enum Action {
+  Up,
+  Down,
+  Left,
+  Right,
+  Snap,
+  Dash,
+  Ultrathink,
+}
 
-export class KeyboardInput {
-  private readonly down = new Set<string>();
-  /** Taps shorter than a sim step must still register, so presses latch until read. */
-  private readonly pressed = new Set<string>();
+const KEY_ACTIONS: Record<string, Action> = {
+  KeyW: Action.Up, ArrowUp: Action.Up,
+  KeyS: Action.Down, ArrowDown: Action.Down,
+  KeyA: Action.Left, ArrowLeft: Action.Left,
+  KeyD: Action.Right, ArrowRight: Action.Right,
+  Space: Action.Snap, KeyJ: Action.Snap,
+  ShiftLeft: Action.Dash, ShiftRight: Action.Dash, KeyK: Action.Dash,
+  KeyQ: Action.Ultrathink, KeyE: Action.Ultrathink, KeyL: Action.Ultrathink,
+};
+const STICK_DEADZONE = 0.2;
+const TOUCH_STICK_RADIUS_PX = 56;
+/** Indexes in the standard gamepad mapping. */
+const PAD = { a: 0, b: 1, x: 2, y: 3, start: 9, up: 12, down: 13, left: 14, right: 15 } as const;
 
-  constructor(target: Window, onKeyDown: (event: KeyboardEvent) => void) {
-    target.addEventListener("keydown", (event) => {
-      if ([...SNAP, ...UP, ...DOWN, ...LEFT, ...RIGHT].includes(event.code)) event.preventDefault();
-      if (!event.repeat) this.pressed.add(event.code);
-      this.down.add(event.code);
-      onKeyDown(event);
+export interface MenuInput {
+  /** -1 previous, 1 next, 0 none. */
+  step: number;
+  isConfirm: boolean;
+  isPause: boolean;
+}
+
+/** Merges keyboard, gamepad and touch into one frame of intent. */
+export class Controls {
+  private readonly down = new Set<Action>();
+  /** Taps shorter than a frame must still register, so presses latch until read. */
+  private readonly latched = new Set<Action>();
+  private touchMove: Vec2 = vec(0, 0);
+  private padWasDown: boolean[] = [];
+
+  constructor(private readonly isPlaying: () => boolean, touchLayer: HTMLElement) {
+    window.addEventListener("keydown", (event) => {
+      const action = KEY_ACTIONS[event.code];
+      // In menus the browser keeps its own keys: arrows for sliders, Space for buttons.
+      if (action === undefined || !this.isPlaying()) return;
+      event.preventDefault();
+      if (!event.repeat) this.latched.add(action);
+      this.down.add(action);
     });
-    target.addEventListener("keyup", (event) => this.down.delete(event.code));
-    target.addEventListener("blur", () => this.down.clear());
+    window.addEventListener("keyup", (event) => {
+      const action = KEY_ACTIONS[event.code];
+      if (action !== undefined) this.down.delete(action);
+    });
+    window.addEventListener("blur", () => this.release());
+    window.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "touch") touchLayer.classList.add("enabled");
+    });
+    this.bindTouch(touchLayer);
   }
 
-  private held(codes: readonly string[]): boolean {
-    return codes.some((c) => this.down.has(c) || this.pressed.has(c));
+  release(): void {
+    this.down.clear();
+    this.latched.clear();
+    this.touchMove = vec(0, 0);
+  }
+
+  private bindTouch(layer: HTMLElement): void {
+    const pad = layer.querySelector<HTMLElement>(".touch-stick")!;
+    const nub = pad.querySelector<HTMLElement>("i")!;
+    const moveStick = (event: PointerEvent) => {
+      const box = pad.getBoundingClientRect();
+      const offset = vec((event.clientX - box.left - box.width / 2) / TOUCH_STICK_RADIUS_PX, (event.clientY - box.top - box.height / 2) / TOUCH_STICK_RADIUS_PX);
+      this.touchMove = clampToRadius(offset, 1);
+      nub.style.transform = `translate(${this.touchMove.x * TOUCH_STICK_RADIUS_PX}px, ${this.touchMove.z * TOUCH_STICK_RADIUS_PX}px)`;
+    };
+    const letGo = () => {
+      this.touchMove = vec(0, 0);
+      nub.style.transform = "";
+    };
+    pad.addEventListener("pointerdown", (event) => {
+      pad.setPointerCapture(event.pointerId);
+      moveStick(event);
+    });
+    pad.addEventListener("pointermove", (event) => {
+      if (pad.hasPointerCapture(event.pointerId)) moveStick(event);
+    });
+    pad.addEventListener("pointerup", letGo);
+    pad.addEventListener("pointercancel", letGo);
+
+    const buttons: Array<[string, Action]> = [[".touch-snap", Action.Snap], [".touch-dash", Action.Dash], [".touch-think", Action.Ultrathink]];
+    for (const [selector, action] of buttons) {
+      const button = layer.querySelector<HTMLElement>(selector)!;
+      button.addEventListener("pointerdown", () => {
+        this.down.add(action);
+        this.latched.add(action);
+      });
+      for (const end of ["pointerup", "pointercancel", "pointerleave"]) button.addEventListener(end, () => this.down.delete(action));
+    }
+  }
+
+  private gamepad(): Gamepad | null {
+    return navigator.getGamepads().find((pad) => pad !== null && pad.mapping === "standard") ?? null;
   }
 
   read(): InputFrame {
-    const x = (this.held(RIGHT) ? 1 : 0) - (this.held(LEFT) ? 1 : 0);
-    const z = (this.held(DOWN) ? 1 : 0) - (this.held(UP) ? 1 : 0);
+    const isHeld = (action: Action) => this.down.has(action) || this.latched.has(action);
+    const axis = (positive: Action, negative: Action) => Number(isHeld(positive)) - Number(isHeld(negative));
+    let move = vec(axis(Action.Right, Action.Left) + this.touchMove.x, axis(Action.Down, Action.Up) + this.touchMove.z);
+    const pad = this.gamepad();
+    const isPadDown = (index: number) => pad?.buttons[index]?.pressed ?? false;
+    if (pad) {
+      const stick = vec(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
+      if (length(stick) > STICK_DEADZONE) move = stick;
+      const dpad = vec(Number(isPadDown(PAD.right)) - Number(isPadDown(PAD.left)), Number(isPadDown(PAD.down)) - Number(isPadDown(PAD.up)));
+      if (length(dpad) > 0) move = dpad;
+    }
     const frame: InputFrame = {
-      move: normalize(vec(x, z)),
-      snap: this.held(SNAP),
-      dash: this.held(DASH),
-      ultrathink: this.held(ULTRATHINK),
+      move: clampToRadius(move, 1),
+      snap: isHeld(Action.Snap) || isPadDown(PAD.a) || isPadDown(PAD.x),
+      dash: isHeld(Action.Dash) || isPadDown(PAD.b),
+      ultrathink: isHeld(Action.Ultrathink) || isPadDown(PAD.y),
     };
-    this.pressed.clear();
+    this.latched.clear();
     return frame;
+  }
+
+  /** Gamepad buttons pressed since the last call, for driving menus. */
+  readMenu(): MenuInput {
+    const isDown = this.gamepad()?.buttons.map((b) => b.pressed) ?? [];
+    const isNew = (index: number) => Boolean(isDown[index]) && !this.padWasDown[index];
+    const menu: MenuInput = {
+      step: Number(isNew(PAD.right) || isNew(PAD.down)) - Number(isNew(PAD.left) || isNew(PAD.up)),
+      isConfirm: isNew(PAD.a),
+      isPause: isNew(PAD.start),
+    };
+    this.padWasDown = isDown;
+    return menu;
   }
 }
