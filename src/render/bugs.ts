@@ -154,7 +154,7 @@ class BugBuilder {
         for (const side of [-1, 1]) this.add(new THREE.TorusGeometry(0.36, 0.13, 8, 18).rotateX(Math.PI / 2), side < 0 ? this.body : this.accent, 0, 0.45, side * 0.4);
         this.add(new THREE.SphereGeometry(0.22, 8, 6), this.body, 0, 0.5, 0.85);
         this.eyes(0.1, 0.58, 1.03, 0.07);
-        return this.legsAndAntennae(0.42);
+        return this.legsAndAntennae(0.36, 0.36);
       }
     }
   }

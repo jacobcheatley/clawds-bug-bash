@@ -48,6 +48,8 @@ let run = menuBackdrop();
 let tracker = new RunTracker(profile, null);
 let lastDailyDate: string | null = null;
 let isScreenOpen = false;
+/** True only while the pause menu, or settings opened from it, is covering a live run. */
+let isPaused = false;
 let screenAge = 0;
 let slowMotionTime = 0;
 let hitStopTime = 0;
@@ -71,6 +73,7 @@ function openScreen(screen: HTMLElement): void {
 }
 
 function closeScreen(): void {
+  isPaused = false;
   screenRoot.replaceChildren();
   isScreenOpen = false;
   document.body.classList.add("playing");
@@ -148,10 +151,14 @@ function startRun(dailyDate: string | null): void {
   closeScreen();
   hud.show(true);
   startGame(run);
+  if (profile.runs > 0) return;
+  notices.toast("Snap bugs", "with Space when they are inside your white ring.");
+  notices.toast("Grab tokens", "to fill the context window, then press Q.");
 }
 
 function endRun(isVictory: boolean): void {
   gameOverIn = null;
+  isPaused = false;
   const result = tracker.finish(run);
   saveProfile();
   openScreen(resultsScreen(run, result, isVictory, () => startRun(lastDailyDate), showMenu));
@@ -159,6 +166,7 @@ function endRun(isVictory: boolean): void {
 
 function pause(): void {
   if (!isPlaying()) return;
+  isPaused = true;
   openScreen(pauseScreen(run, { resume: closeScreen, settings: () => showSettings(reopenPause), endRun: () => endRun(false) }));
 }
 
@@ -349,6 +357,10 @@ function driveMenuWithGamepad(): void {
     if (menu.isPause) pause();
     return;
   }
+  if (menu.isPause && isPaused) {
+    closeScreen();
+    return;
+  }
   const buttons = [...screenRoot.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
   const focused = buttons.indexOf(document.activeElement as HTMLButtonElement);
   if (menu.step !== 0) buttons[(Math.max(0, focused + menu.step) + buttons.length) % buttons.length]?.focus();
@@ -366,8 +378,8 @@ window.addEventListener("keydown", (event) => {
     notices.toast("Sound", isMuted ? "on" : "off");
   }
   const isPauseKey = event.code === "KeyP" || event.code === "Escape";
-  if (isPauseKey && isPlaying()) pause();
-  else if (isPauseKey && screenRoot.querySelector(".screen") && run.phase !== Phase.Title && (run.phase === Phase.Playing || run.phase === Phase.WaveIntro)) closeScreen();
+  if (isPauseKey && isPaused) closeScreen();
+  else if (isPauseKey) pause();
   if (!isScreenOpen || screenAge < MENU_GRACE_SECONDS) return;
   if (run.phase === Phase.Upgrade) {
     const upgrade = run.upgradeChoices[["Digit1", "Digit2", "Digit3"].indexOf(event.code)];

@@ -1,30 +1,38 @@
 # Clawd's Bug Bash
 
-A 3D browser game (Three.js + TypeScript + Vite). Clawd, the Claude crab, defends the `main`
-sandcastle on a tropical island from code bugs crawling out of the sea.
+A 3D browser game built with Three.js, TypeScript and Vite. Clawd the crab defends the `main`
+sandcastle from code bugs crawling out of the sea. Every model, sound and note of music is
+generated in code; there are no asset files.
 
 ## Run
 
     npm install
     npm run dev        # http://127.0.0.1:5199
-    npm test           # vitest, simulation tests
-    npm run build      # typecheck + production build
-    npx tsx scripts/balance.ts 0.75   # headless bot playthrough, prints waves reached per seed
+    npm test
+    npm run build      # typecheck and production build
+    npx tsx scripts/balance.ts 0.75 normal   # headless bot: waves reached over 30 seeds
 
-## Controls
+## Play
 
-WASD/arrows scuttle, Space snap, Shift dash, Q ultrathink (needs a full context window),
-P/Esc pause, M mute, 1/2/3 pick an upgrade.
+| Action     | Keyboard      | Gamepad     |
+| ---------- | ------------- | ----------- |
+| Move       | WASD / arrows | Stick, pad  |
+| Snap       | Space         | A           |
+| Dash       | Shift         | B           |
+| Ultrathink | Q             | Y           |
+| Pause      | P / Esc       | Start       |
+| Mute       | M             |             |
+
+Touch controls appear on the first tap. Clear 15 waves to win, then carry on in endless mode.
+Two upgrades at level 2 can fuse into an evolution; the cards say which.
 
 ## Layout
 
-- `src/sim/`: pure, deterministic game simulation (seeded RNG, no DOM or Three.js). Unit tested.
-- `src/render/`: Three.js views (Clawd rig, world, bugs, tokens, effects, off-screen arrows).
-- `src/main.ts`: fixed-timestep loop, event handling, HUD and screens.
-- `src/audio.ts`: WebAudio synth for sound effects and the background music loop.
-- `window.clawdGame.state()` exposes the live state for poking at from devtools.
+- `src/sim/`: the whole game as a deterministic simulation. No DOM, no Three.js.
+- `src/meta/`: what lasts between runs: profile, shop, hats, achievements.
+- `src/render/` and `src/stage.ts`: draw a `GameState`. They never change it.
+- `src/ui/`: HUD and menus.
+- `src/audio.ts`: synthesised effects and music.
+- `src/main.ts`: the loop, and what each game event looks and sounds like.
 
-## Ideas
-
-- Touch controls: the game is keyboard only.
-- Rocks and palms are decoration; Clawd and the bugs walk through them.
+Progress is stored in the browser's local storage. `window.clawdGame.state()` exposes the live run.
