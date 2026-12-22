@@ -1,11 +1,18 @@
 # Clawd's Bug Bash
 
+![Clawd the crab, in a Santa hat, cheering in front of the main sandcastle at sunset](docs/banner.jpg)
+
 A 3D browser game built with Three.js, TypeScript and Vite. Clawd the crab defends the `main`
 sandcastle from code bugs crawling out of the sea: part survivors-like, part tower defence. Every
 model, sound and note of music is generated in code; there are no asset files.
 
 This is an unofficial fan project. It is not made, endorsed or supported by Anthropic. Claude, Clawd
 and the model names belong to Anthropic.
+
+| | |
+| --- | --- |
+| ![Bugs crossing the beach towards towers and the castle](docs/battle.jpg) | ![Clawd fighting the Spaghetti Code boss in a storm](docs/boss.jpg) |
+| ![Choosing a tower to build on a pad](docs/build.jpg) | ![Choosing one of three upgrades after a wave](docs/upgrade.jpg) |
 
 ## How it came about
 
